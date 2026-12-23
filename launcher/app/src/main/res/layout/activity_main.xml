@@ -267,8 +267,7 @@
                         android:layout_width="0dp"
                         android:layout_weight="1"
                         android:layout_height="wrap_content"
-                        android:layout_gravity="bottom"
-                        android:layout_marginBottom="9dp"
+                        android:layout_gravity="center_vertical"
                         android:orientation="vertical">
 
                         <!-- Gregorian date, then the Shamsi date under it (shamsi_date). -->
@@ -320,7 +319,7 @@
                             android:textAllCaps="true"
                             android:visibility="gone" />
 
-                        <!-- Pardis weather under the date (show_weather), then today's or the next occasion (show_occasions). -->
+                        <!-- Pardis weather under the date (show_weather). -->
                         <TextView
                             android:id="@+id/weatherLine"
                             android:gravity="left"
@@ -332,21 +331,6 @@
                             android:textColor="#CCFFFFFF"
                             android:textSize="14sp"
                             android:fontFamily="@font/vazirmatn_medium"
-                            android:includeFontPadding="false"
-                            android:visibility="gone" />
-
-                        <TextView
-                            android:id="@+id/occasionLine"
-                            android:gravity="left"
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="2dp"
-                            android:maxLines="3"
-                            android:ellipsize="end"
-                            android:lineSpacingExtra="1dp"
-                            android:textColor="#99FFFFFF"
-                            android:textSize="12.5sp"
-                            android:fontFamily="@font/vazirmatn_regular"
                             android:includeFontPadding="false"
                             android:visibility="gone" />
                     </LinearLayout>

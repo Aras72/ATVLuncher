@@ -306,8 +306,6 @@
     <bool name="shamsi_date">true</bool>
     <!-- Current weather for Pardis under the date (Open-Meteo, needs INTERNET). On for this TV. -->
     <bool name="show_weather">true</bool>
-    <!-- Today's world day / ancient Iranian feast, or the next one with its countdown, under the weather. -->
-    <bool name="show_occasions">true</bool>
     <!-- Lunisolar (Vietnamese / Chinese / Korean) date under the date; config.json lunar_date, lunar_utc_offset (7, 8 or 9, default by locale). -->
     <bool name="lunar_date">false</bool>
     <!-- The date (with the Shamsi and lunar lines) on its own line under the clock instead of beside it, for a top bar

@@ -217,11 +217,9 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
     private boolean lunar;
     private int lunarOffset;
     private TextView stats;
-    /** Weather for Pardis and today's (or the next) occasion, under the date (config.xml show_weather, show_occasions). */
-    private TextView weatherLine, occasionLine;
-    private boolean showWeather, showOccasions;
-    /** Day the occasion line was last computed for, so the minute tick only searches the tables once a day. */
-    private String occasionDay = "";
+    /** Weather for Pardis under the date (config.xml show_weather). */
+    private TextView weatherLine;
+    private boolean showWeather;
     private HandlerThread weatherThread;
     private volatile Handler weatherBg;
     private static final String WEATHER_PREFS = "weather";
@@ -667,11 +665,8 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         rotationStart = SystemClock.elapsedRealtime();
         showStats = cfg.showStats;
         weatherLine = findViewById(R.id.weatherLine);
-        occasionLine = findViewById(R.id.occasionLine);
         showWeather = cfg.showWeather;
-        showOccasions = cfg.showOccasions;
         if (showWeather) weatherLine.setVisibility(View.VISIBLE);
-        if (showOccasions) occasionLine.setVisibility(View.VISIBLE);
         inputsConnectedOnly = cfg.inputsConnectedOnly;
         inputsCecStateOnly = cfg.inputsCecStateOnly;
         shamsi = cfg.shamsiDate;
@@ -3091,7 +3086,6 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         }
         if (shamsi) shamsiDate.setText(Shamsi.todayFa());
         if (lunar) lunarDate.setText(Lunar.today(getResources(), lunarOffset));
-        if (showOccasions) updateOccasions();
         updatePoem();
     }
 
@@ -3109,14 +3103,6 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         sb.setSpan(new RelativeSizeSpan(0.85f), poetStart, sb.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
         sb.setSpan(new ForegroundColorSpan(0x99FFFFFF), poetStart, sb.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
         poemView.setText(sb);
-    }
-
-    private void updateOccasions() {
-        LocalDate today = LocalDate.now();
-        String key = today.toString();
-        if (key.equals(occasionDay)) return;
-        occasionDay = key;
-        occasionLine.setText(Occasions.line(today));
     }
 
     // ---- race-weekend panel (a theme's race_calendar) -----------------------------------------------

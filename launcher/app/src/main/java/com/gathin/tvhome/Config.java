@@ -102,8 +102,6 @@ final class Config {
     final String locale;
     /** Current weather for Pardis under the date (config.xml, show_weather). */
     final boolean showWeather;
-    /** World and ancient Iranian occasions under the date (config.xml, show_occasions). */
-    final boolean showOccasions;
     /** Keep only the dock in the tile grid; the other apps are shown as a sideways row of shelves (dock_only). */
     final boolean dockOnly;
     /** Name after the greeting ("Good morning, Mr. Trịnh"); empty for the greeting alone. */
@@ -313,7 +311,7 @@ final class Config {
                    Map<String, Set<String>> wallpaperMoods, boolean gamepadPassthrough, boolean consumeVolumeKeys, boolean volumePausesFilter, boolean homeIgnoreChannelKeys, boolean powerOnHome, boolean waitStorage, boolean homeLongPressHome, boolean wifiStatusWarnings, List<String> topBarApps, boolean showGreeting, boolean headerWhite, boolean clockWallpaper, int clockWallpaperDim, boolean clockGlow, String glassStyle, boolean singleRow, boolean dockBandAll, boolean lunarDate, int lunarUtcOffset, boolean dateBelowClock, boolean vpnPill, String locale, boolean powerOnHomeAlways, boolean inputsConnectedOnly, boolean inputsCecStateOnly,
                    int openOnStartNetworkWait, boolean openOnStartOnWake, boolean iconOnlyVpn, String clockFormat, boolean backOpensClock, boolean glowSnap,
                    boolean settingsKeyClearTask, boolean powerMenuViaSettings, boolean settingsButtonPanel,
-                   boolean showWeather, boolean showOccasions, boolean dockOnly) {
+                   boolean showWeather, boolean dockOnly) {
         this.handleViewInputs = handleViewInputs;
         this.tileMenu = tileMenu;
         this.inputKeycodes = inputKeycodes;
@@ -349,7 +347,6 @@ final class Config {
         this.vpnPill = vpnPill;
         this.locale = locale;
         this.showWeather = showWeather;
-        this.showOccasions = showOccasions;
         this.dockOnly = dockOnly;
         this.greetingName = greetingName;
         this.moduleCards = moduleCards;
@@ -575,7 +572,6 @@ final class Config {
         boolean vpnPill = res.getBoolean(R.bool.vpn_pill);
         String locale = res.getString(R.string.locale).trim();
         boolean showWeather = res.getBoolean(R.bool.show_weather);
-        boolean showOccasions = res.getBoolean(R.bool.show_occasions);
         boolean dockOnly = res.getBoolean(R.bool.dock_only);
         List<String> topBarApps = new ArrayList<>(Arrays.asList(res.getStringArray(R.array.top_bar_apps)));
         boolean showGreeting = res.getBoolean(R.bool.show_greeting);
@@ -698,7 +694,6 @@ final class Config {
             vpnPill = bool(json, "vpn_pill", vpnPill);
             locale = string(json, "locale", locale).trim();
             showWeather = bool(json, "show_weather", showWeather);
-            showOccasions = bool(json, "show_occasions", showOccasions);
             dockOnly = bool(json, "dock_only", dockOnly);
             topBarApps = stringList(json, "top_bar_apps", topBarApps);
             showGreeting = bool(json, "show_greeting", showGreeting);
@@ -774,7 +769,7 @@ final class Config {
                 Math.max(0, Math.min(90, clockWallpaperDim)), clockGlow, glassStyle, singleRow && dockRow, dockBandAll, lunar, lunarOffset,
                 dateBelowClock, vpnPill, locale, powerOnHomeAlways, inputsConnectedOnly, inputsCecStateOnly,
                 Math.max(0, Math.min(600, openOnStartNetworkWait)), openOnStartOnWake, iconOnlyVpn, clockFormat, backOpensClock, glowSnap,
-                settingsKeyClearTask, powerMenuViaSettings, settingsButtonPanel, showWeather, showOccasions, dockOnly);
+                settingsKeyClearTask, powerMenuViaSettings, settingsButtonPanel, showWeather, dockOnly);
     }
 
     /**

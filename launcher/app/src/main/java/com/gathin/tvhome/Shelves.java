@@ -219,14 +219,13 @@ final class Shelves {
         focusMoved();
     }
 
-    /** Keeps focus and the scroll on the app that just moved. */
+    /** Keeps focus on the app that just moved; the ScrollView follows the focused card itself. */
     private void focusMoved() {
         final String tag = movingSection + ":" + movingIndex;
         container.post(() -> {
             View v = tagViews.get(tag);
             if (v == null) return;
             v.requestFocus();
-            scrollRowIntoView(v);
         });
     }
 
@@ -406,6 +405,9 @@ final class Shelves {
     // ---- building the scrollable content --------------------------------------------------------
 
     private void rebuildRows() {
+        // Moving apps must not jump the feed: keep the scroll offset across the rebuild.
+        View scroll = activity.findViewById(R.id.homeScroll);
+        int scrollY = scroll instanceof ScrollView ? ((ScrollView) scroll).getScrollY() : -1;
         String keepFocus = focusedKey();
         visualRows.clear();
         tagViews.clear();
@@ -418,7 +420,11 @@ final class Shelves {
             else if (CustomizePrefs.ROW_YOUTUBE.equals(id)) buildYoutubeSection();
         }
         container.addView(spacer(dp(22)));
-        if (keepFocus != null) {
+        if (scrollY >= 0) {
+            final int restoreY = scrollY;
+            scroll.post(() -> ((ScrollView) scroll).scrollTo(0, restoreY));
+        }
+        if (!moving && keepFocus != null) {
             final String key = keepFocus;
             container.post(() -> {
                 View v = tagViews.get(key);
