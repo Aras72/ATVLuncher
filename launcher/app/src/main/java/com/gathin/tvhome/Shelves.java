@@ -1,0 +1,904 @@
+package com.gathin.tvhome;
+
+import android.content.ComponentName;
+import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.content.pm.ResolveInfo;
+import android.graphics.Bitmap;
+import android.graphics.Color;
+import android.graphics.Outline;
+import android.graphics.Rect;
+import android.graphics.drawable.Drawable;
+import android.graphics.drawable.GradientDrawable;
+import android.net.Uri;
+import android.os.Handler;
+import android.os.Looper;
+import android.text.TextUtils;
+import android.util.DisplayMetrics;
+import android.util.Log;
+import android.view.Gravity;
+import android.view.KeyEvent;
+import android.view.View;
+import android.view.ViewGroup;
+import android.view.ViewOutlineProvider;
+import android.widget.FrameLayout;
+import android.widget.HorizontalScrollView;
+import android.widget.ImageView;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.TextView;
+import android.widget.Toast;
+
+import java.text.Collator;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+/**
+ * The vertically scrolling shelves under the six-app dock: TV apps grid, phone apps grid (square
+ * original icons), Football 360's live/upcoming matches row, and the YouTube channels row.
+ */
+final class Shelves {
+    private static final String TAG = "TvHomeShelves";
+    private static final int TV_COLUMNS = 6;
+    private static final int PHONE_COLUMNS = 8;
+
+    private static final class AppItem {
+        final String label, pkg;
+        final ComponentName component;
+        final Drawable icon;
+        final Drawable banner;
+        final boolean phone;
+
+        AppItem(String label, String pkg, ComponentName component, Drawable icon, Drawable banner, boolean phone) {
+            this.label = label;
+            this.pkg = pkg;
+            this.component = component;
+            this.icon = icon;
+            this.banner = banner;
+            this.phone = phone;
+        }
+    }
+
+    /** One row of focusable cards for D-pad Up/Down/Left/Right movement. */
+    private static final class RowCards {
+        final List<View> cards = new ArrayList<>();
+        /** View scrolled to the top of the feed when this row gains focus (section title for a first row). */
+        View anchor;
+        int last;
+    }
+
+    private final MainActivity activity;
+    private final LinearLayout container;
+    private final Handler handler = new Handler(Looper.getMainLooper());
+    private final ExecutorService bg = Executors.newSingleThreadExecutor();
+    private final ExecutorService imgBg = Executors.newFixedThreadPool(2);
+    private final List<RowCards> visualRows = new ArrayList<>();
+    private final Map<String, View> tagViews = new HashMap<>();
+    private final Map<String, View> currentTags = new HashMap<>();
+    private final Map<String, Bitmap> thumbCache = new HashMap<>();
+    private final float density;
+    private List<AppItem> tvApps = new ArrayList<>();
+    private List<AppItem> phoneApps = new ArrayList<>();
+    private List<Football360.Match> matches;
+    private boolean matchesLoaded;
+    private boolean matchesFailed;
+    private List<YouTubeFeed.Video> youtubeVideos;
+    private boolean youtubeLoaded;
+    private boolean youtubeFailed;
+    private boolean loaded;
+    private boolean active;
+    private boolean closed;
+    private boolean fetching;
+    private boolean fetchingYoutube;
+    private final Runnable pollMatches = new Runnable() {
+        @Override
+        public void run() {
+            if (!active || closed) return;
+            fetchMatches();
+            handler.postDelayed(this, 5 * 60_000L);
+        }
+    };
+    private final Runnable pollYoutube = new Runnable() {
+        @Override
+        public void run() {
+            if (!active || closed) return;
+            fetchYoutube();
+            handler.postDelayed(this, 15 * 60_000L);
+        }
+    };
+
+    Shelves(MainActivity activity, LinearLayout container) {
+        this.activity = activity;
+        this.container = container;
+        this.density = activity.getResources().getDisplayMetrics().density;
+        // Let the subtle focus zoom draw into the row padding instead of being cut off by a parent bounds.
+        container.setClipChildren(false);
+        container.setClipToPadding(false);
+    }
+
+    void start() {
+        if (closed) return;
+        active = true;
+        handler.removeCallbacks(pollMatches);
+        handler.removeCallbacks(pollYoutube);
+        handler.post(pollMatches);
+        handler.post(pollYoutube);
+    }
+
+    void stop() {
+        active = false;
+        handler.removeCallbacks(pollMatches);
+        handler.removeCallbacks(pollYoutube);
+    }
+
+    void close() {
+        closed = true;
+        stop();
+        bg.shutdownNow();
+        imgBg.shutdownNow();
+    }
+
+    private int dp(float dp) {
+        return Math.round(dp * density);
+    }
+
+    boolean isLoaded() {
+        return loaded;
+    }
+
+    void reloadApps() {
+        if (closed) return;
+        buildApps();
+        rebuildRows();
+        loaded = true;
+    }
+
+    boolean containsApp(String pkg) {
+        for (AppItem a : tvApps) if (a.pkg.equals(pkg)) return true;
+        for (AppItem a : phoneApps) if (a.pkg.equals(pkg)) return true;
+        return false;
+    }
+
+    /** D-pad Down from the dock: focus the first card in the content below. */
+    boolean focusFirstRow() {
+        for (RowCards r : visualRows) {
+            if (!r.cards.isEmpty()) {
+                int at = Math.max(0, Math.min(r.last, r.cards.size() - 1));
+                View card = r.cards.get(at);
+                card.requestFocus();
+                scrollRowIntoView(r.anchor != null ? r.anchor : card);
+                return true;
+            }
+        }
+        return false;
+    }
+
+    // ---- apps ---------------------------------------------------------------------------------
+
+    private void buildApps() {
+        PackageManager pm = activity.getPackageManager();
+        Set<String> leanbackPkgs = new HashSet<>();
+        for (ResolveInfo ri : pm.queryIntentActivities(
+                new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LEANBACK_LAUNCHER), 0)) {
+            if (ri.activityInfo != null) leanbackPkgs.add(ri.activityInfo.packageName);
+        }
+        Map<String, ResolveInfo> byPkg = new LinkedHashMap<>();
+        for (String cat : new String[]{Intent.CATEGORY_LEANBACK_LAUNCHER, Intent.CATEGORY_LAUNCHER}) {
+            for (ResolveInfo ri : pm.queryIntentActivities(
+                    new Intent(Intent.ACTION_MAIN).addCategory(cat), 0)) {
+                if (ri.activityInfo == null || !ri.activityInfo.exported) continue;
+                String pkg = ri.activityInfo.packageName;
+                if (pkg.equals(activity.getPackageName()) || byPkg.containsKey(pkg)) continue;
+                byPkg.put(pkg, ri);
+            }
+        }
+        Set<String> skip = new HashSet<>(activity.dockPackages());
+        Set<String> added = LibraryApps.load(activity);
+        for (String hidden : Config.load(activity).hiddenApps) if (!added.contains(hidden)) skip.add(hidden);
+        skip.addAll(LibraryApps.loadRemoved(activity));
+
+        List<AppItem> tv = new ArrayList<>();
+        List<AppItem> phone = new ArrayList<>();
+        for (Map.Entry<String, ResolveInfo> e : byPkg.entrySet()) {
+            String pkg = e.getKey();
+            if (skip.contains(pkg)) continue;
+            ResolveInfo ri = e.getValue();
+            String label = Cards.cleanLabel(String.valueOf(ri.loadLabel(pm)), pkg);
+            boolean isPhone = !leanbackPkgs.contains(pkg);
+            Drawable icon = null;
+            try {
+                icon = ri.loadIcon(pm);
+            } catch (Exception ignored) {
+                // keep null
+            }
+            Drawable banner = isPhone ? null : loadAppBanner(pm, ri);
+            AppItem item = new AppItem(label, pkg, new ComponentName(pkg, ri.activityInfo.name), icon, banner, isPhone);
+            if (isPhone) phone.add(item); else tv.add(item);
+        }
+        final Collator collator = Collator.getInstance();
+        java.util.Comparator<AppItem> byLabel = (a, b) -> {
+            int c = collator.compare(a.label, b.label);
+            return c != 0 ? c : a.pkg.compareTo(b.pkg);
+        };
+        Collections.sort(tv, byLabel);
+        Collections.sort(phone, byLabel);
+        tvApps = tv;
+        phoneApps = phone;
+    }
+
+    private Drawable loadAppBanner(PackageManager pm, ResolveInfo ri) {
+        Drawable banner = null;
+        try {
+            banner = ri.activityInfo.loadBanner(pm);
+            if (banner == null && ri.activityInfo.applicationInfo != null) {
+                banner = ri.activityInfo.applicationInfo.loadBanner(pm);
+            }
+        } catch (Exception ignored) {
+            // fall through to the icon
+        }
+        if (banner != null) {
+            int w = banner.getIntrinsicWidth(), h = banner.getIntrinsicHeight();
+            if (!AppAdapter.isBannerShaped(w, h)) banner = null;
+        }
+        if (banner == null) {
+            try {
+                Drawable icon = ri.loadIcon(pm);
+                if (icon != null) banner = AppAdapter.iconBanner(activity, icon);
+            } catch (Exception ignored) {
+                // fall through to plain fill
+            }
+        }
+        if (banner == null) {
+            GradientDrawable g = new GradientDrawable();
+            g.setColor(0xFF15202B);
+            banner = g;
+        }
+        return banner;
+    }
+
+    // ---- Football 360 + YouTube feeds -----------------------------------------------------------
+
+    private void fetchMatches() {
+        if (fetching || closed) return;
+        fetching = true;
+        bg.execute(() -> {
+            List<Football360.Match> got = null;
+            try {
+                got = Football360.fetchToday();
+            } catch (Exception e) {
+                Log.w(TAG, "Football 360 fetch failed", e);
+            }
+            final List<Football360.Match> result = got;
+            handler.post(() -> {
+                fetching = false;
+                if (closed) return;
+                if (result != null) {
+                    matches = result;
+                    matchesLoaded = true;
+                    matchesFailed = false;
+                } else {
+                    matchesFailed = true;
+                }
+                rebuildRows();
+            });
+        });
+    }
+
+    private void fetchYoutube() {
+        if (fetchingYoutube || closed) return;
+        fetchingYoutube = true;
+        final List<String> channels = CustomizePrefs.youtubeChannels(activity);
+        if (channels.isEmpty()) {
+            youtubeVideos = new ArrayList<>();
+            youtubeLoaded = true;
+            youtubeFailed = false;
+            fetchingYoutube = false;
+            rebuildRows();
+            return;
+        }
+        bg.execute(() -> {
+            List<YouTubeFeed.Video> got = null;
+            try {
+                got = YouTubeFeed.fetch(channels);
+            } catch (Exception e) {
+                Log.w(TAG, "YouTube fetch failed", e);
+            }
+            final List<YouTubeFeed.Video> result = got;
+            handler.post(() -> {
+                fetchingYoutube = false;
+                if (closed) return;
+                if (result != null) {
+                    youtubeVideos = result;
+                    youtubeLoaded = true;
+                    youtubeFailed = false;
+                } else {
+                    youtubeFailed = true;
+                }
+                rebuildRows();
+            });
+        });
+    }
+
+    // ---- building the scrollable content --------------------------------------------------------
+
+    private void rebuildRows() {
+        String keepFocus = focusedKey();
+        visualRows.clear();
+        tagViews.clear();
+        container.removeAllViews();
+        for (String id : CustomizePrefs.rowOrder(activity)) {
+            if (!CustomizePrefs.rowVisible(activity, id)) continue;
+            if (CustomizePrefs.ROW_TV.equals(id)) buildTvSection();
+            else if (CustomizePrefs.ROW_PHONE.equals(id)) buildPhoneSection();
+            else if (CustomizePrefs.ROW_MATCHES.equals(id)) buildMatchesSection();
+            else if (CustomizePrefs.ROW_YOUTUBE.equals(id)) buildYoutubeSection();
+        }
+        container.addView(spacer(dp(22)));
+        if (keepFocus != null) {
+            final String key = keepFocus;
+            container.post(() -> {
+                View v = tagViews.get(key);
+                if (v == null) return;
+                v.requestFocus();
+                for (RowCards r : visualRows) {
+                    if (r.cards.contains(v)) {
+                        scrollRowIntoView(r.anchor != null ? r.anchor : v);
+                        break;
+                    }
+                }
+            });
+        }
+    }
+
+    private String focusedKey() {
+        for (RowCards r : visualRows) {
+            for (View v : r.cards) if (v.isFocused()) return String.valueOf(v.getTag());
+        }
+        return null;
+    }
+
+    private View spacer(int px) {
+        View v = new View(activity);
+        v.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, px));
+        v.setFocusable(false);
+        return v;
+    }
+
+    private View sectionTitle(String text) {
+        TextView t = new TextView(activity);
+        t.setText(text);
+        t.setTextSize(12f);
+        t.setTypeface(activity.getResources().getFont(R.font.vazirmatn_medium));
+        t.setTextColor(0xCCFFFFFF);
+        t.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
+        t.setPadding(dp(18), dp(4), dp(18), dp(4));
+        t.setSingleLine(true);
+        t.setLayoutParams(new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        return t;
+    }
+
+    private View placeholder(String text) {
+        TextView t = new TextView(activity);
+        t.setText(text);
+        t.setTextSize(12f);
+        t.setTypeface(activity.getResources().getFont(R.font.vazirmatn_regular));
+        t.setTextColor(0x80FFFFFF);
+        t.setPadding(dp(26), dp(8), dp(10), dp(10));
+        return t;
+    }
+
+    /** Outline-clipped rounded card with the focus border (matches and YouTube cards). */
+    private void styleFramedCard(View card, final int radiusDp) {
+        card.setBackgroundResource(R.drawable.shelf_card_bg);
+        card.setFocusable(true);
+        card.setClickable(true);
+        card.setClipToOutline(true);
+        card.setOutlineProvider(new ViewOutlineProvider() {
+            @Override
+            public void getOutline(View view, Outline outline) {
+                outline.setRoundRect(0, 0, view.getWidth(), view.getHeight(), dp(radiusDp));
+            }
+        });
+    }
+
+    /** Original tile look with the same corner radius as the image and a white focus ring, no zoom. */
+    private void styleOriginalTile(View card, final int radiusPx) {
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(0xFF1C1C1E);
+        bg.setCornerRadius(radiusPx);
+        card.setBackground(bg);
+        card.setForeground(activity.getDrawable(R.drawable.shelf_focus_ring));
+        card.setFocusable(true);
+        card.setClickable(true);
+        card.setClipToOutline(true);
+        card.setOutlineProvider(new ViewOutlineProvider() {
+            @Override
+            public void getOutline(View view, Outline outline) {
+                outline.setRoundRect(0, 0, view.getWidth(), view.getHeight(), radiusPx);
+            }
+        });
+    }
+
+    /** App name fades in under the focused TV or phone icon; focus itself is just the white ring. */
+    private void focusLabel(TextView label, boolean focused) {
+        if (label == null) return;
+        label.animate().alpha(focused ? 1f : 0f)
+                .translationY(focused ? 0f : -density * 2f)
+                .setDuration(130).start();
+    }
+
+    private void addFocusRing(View view) {
+        view.setForeground(activity.getDrawable(R.drawable.shelf_focus_ring));
+    }
+
+    private int gridContentWidthPx() {
+        DisplayMetrics dm = activity.getResources().getDisplayMetrics();
+        // Outer launcher padding is 56dp each side; the app grid adds 10dp on each side, like the dock grid.
+        return Math.max(dp(320), dm.widthPixels - dp(112) - dp(20));
+    }
+
+    private void buildTvSection() {
+        if (tvApps.isEmpty()) return;
+        LinearLayout section = new LinearLayout(activity);
+        section.setOrientation(LinearLayout.VERTICAL);
+        section.setClipChildren(false);
+        section.setClipToPadding(false);
+        View title = sectionTitle("برنامه‌های تلویزیون");
+        section.addView(title);
+        int contentW = gridContentWidthPx();
+        int cell = contentW / TV_COLUMNS;
+        int tileW = AppAdapter.tileWidthPx(contentW, TV_COLUMNS, density);
+        int tileH = AppAdapter.tileHeightPx(tileW);
+        // Match the clipping outline, the tile background and the rounder banner shapes (e.g. ADM).
+        int radiusPx = Math.max(dp(4), Math.round(AppAdapter.cornerRadius(tileW, density)));
+        for (int start = 0; start < tvApps.size(); start += TV_COLUMNS) {
+            LinearLayout rowView = new LinearLayout(activity);
+            rowView.setOrientation(LinearLayout.HORIZONTAL);
+            rowView.setClipChildren(false);
+            rowView.setClipToPadding(false);
+            rowView.setPadding(dp(10), dp(4), dp(10), dp(2));
+            RowCards rc = new RowCards();
+            rc.anchor = start == 0 ? title : rowView;
+            for (int i = start; i < Math.min(start + TV_COLUMNS, tvApps.size()); i++) {
+                int within = i - start;
+                AppItem a = tvApps.get(i);
+                LinearLayout item = new LinearLayout(activity);
+                item.setOrientation(LinearLayout.VERTICAL);
+                item.setGravity(Gravity.CENTER_HORIZONTAL);
+                item.setClipChildren(false);
+                item.setClipToPadding(false);
+                item.setPadding(0, dp(4), 0, dp(2));
+                item.setLayoutParams(new LinearLayout.LayoutParams(cell, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+                FrameLayout card = new FrameLayout(activity);
+                card.setLayoutParams(new LinearLayout.LayoutParams(tileW, tileH));
+                styleOriginalTile(card, radiusPx);
+                String tag = "tv:" + i;
+                card.setTag(tag);
+                currentTags.put(tag, card);
+                ImageView img = new ImageView(activity);
+                img.setScaleType(ImageView.ScaleType.CENTER_CROP);
+                img.setImageDrawable(a.banner);
+                card.addView(img, new FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+                item.addView(card);
+
+                TextView label = new TextView(activity);
+                label.setText(a.label);
+                label.setTextSize(12f);
+                label.setSingleLine(true);
+                label.setEllipsize(TextUtils.TruncateAt.END);
+                label.setGravity(Gravity.CENTER);
+                label.setTextColor(0xE6FFFFFF);
+                label.setTypeface(activity.getResources().getFont(R.font.vazirmatn_medium));
+                label.setAlpha(0f);
+                label.setTranslationY(-density * 4f);
+                LinearLayout.LayoutParams llp = new LinearLayout.LayoutParams(tileW, dp(16));
+                llp.topMargin = dp(4);
+                item.addView(label, llp);
+
+                card.setOnClickListener(v -> launchApp(a));
+                card.setOnLongClickListener(v -> {
+                    activity.onShelfLongPress(a.pkg, a.component.flattenToShortString(), card);
+                    return true;
+                });
+                wireCard(card, rc, within);
+                card.setOnFocusChangeListener((v, focused) -> {
+                    focusLabel(label, focused);
+                    if (focused) rc.last = within;
+                });
+                rc.cards.add(card);
+                rowView.addView(item);
+            }
+            section.addView(rowView, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            visualRows.add(rc);
+            tagViews.putAll(currentTags);
+            currentTags.clear();
+        }
+        container.addView(section);
+    }
+
+    private void buildPhoneSection() {
+        if (phoneApps.isEmpty()) return;
+        LinearLayout section = new LinearLayout(activity);
+        section.setOrientation(LinearLayout.VERTICAL);
+        section.setClipChildren(false);
+        section.setClipToPadding(false);
+        View title = sectionTitle("برنامه‌های گوشی");
+        section.addView(title);
+        int contentW = gridContentWidthPx();
+        int cell = contentW / PHONE_COLUMNS;
+        int iconSize = Math.min(dp(68), cell - dp(6));
+        for (int start = 0; start < phoneApps.size(); start += PHONE_COLUMNS) {
+            LinearLayout rowView = new LinearLayout(activity);
+            rowView.setOrientation(LinearLayout.HORIZONTAL);
+            rowView.setClipChildren(false);
+            rowView.setClipToPadding(false);
+            rowView.setPadding(dp(10), dp(4), dp(10), dp(2));
+            RowCards rc = new RowCards();
+            rc.anchor = start == 0 ? title : rowView;
+            for (int i = start; i < Math.min(start + PHONE_COLUMNS, phoneApps.size()); i++) {
+                int within = i - start;
+                AppItem a = phoneApps.get(i);
+                LinearLayout item = new LinearLayout(activity);
+                item.setOrientation(LinearLayout.VERTICAL);
+                item.setGravity(Gravity.CENTER_HORIZONTAL);
+                item.setClipChildren(false);
+                item.setClipToPadding(false);
+                item.setPadding(0, dp(4), 0, dp(1));
+                item.setLayoutParams(new LinearLayout.LayoutParams(cell, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+                // Just the app's own square icon: no card, border or tint around it.
+                FrameLayout box = new FrameLayout(activity);
+                LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(iconSize + dp(4), iconSize + dp(4));
+                box.setLayoutParams(blp);
+                box.setForeground(activity.getDrawable(R.drawable.shelf_focus_ring));
+                box.setFocusable(true);
+                box.setClickable(true);
+                box.setClipChildren(false);
+                box.setClipToPadding(false);
+                String tag = "phone:" + i;
+                box.setTag(tag);
+                currentTags.put(tag, box);
+
+                ImageView icon = new ImageView(activity);
+                FrameLayout.LayoutParams ilp = new FrameLayout.LayoutParams(iconSize, iconSize, Gravity.CENTER);
+                icon.setLayoutParams(ilp);
+                icon.setScaleType(ImageView.ScaleType.FIT_CENTER);
+                icon.setImageDrawable(a.icon);
+                icon.setContentDescription(a.label);
+                box.addView(icon);
+                item.addView(box);
+
+                TextView label = new TextView(activity);
+                label.setText(a.label);
+                label.setTextSize(11f);
+                label.setSingleLine(true);
+                label.setEllipsize(TextUtils.TruncateAt.END);
+                label.setGravity(Gravity.CENTER);
+                label.setTextColor(0xE6FFFFFF);
+                label.setTypeface(activity.getResources().getFont(R.font.vazirmatn_medium));
+                label.setAlpha(0f);
+                label.setTranslationY(-density * 4f);
+                LinearLayout.LayoutParams llp = new LinearLayout.LayoutParams(cell, dp(15));
+                llp.topMargin = dp(3);
+                item.addView(label, llp);
+
+                box.setOnClickListener(v -> launchApp(a));
+                box.setOnLongClickListener(v -> {
+                    activity.onShelfLongPress(a.pkg, a.component.flattenToShortString(), box);
+                    return true;
+                });
+                wireCard(box, rc, within);
+                box.setOnFocusChangeListener((v, focused) -> {
+                    focusLabel(label, focused);
+                    if (focused) rc.last = within;
+                });
+                rc.cards.add(box);
+                rowView.addView(item);
+            }
+            section.addView(rowView, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            visualRows.add(rc);
+            tagViews.putAll(currentTags);
+            currentTags.clear();
+        }
+        container.addView(section);
+    }
+
+    private void buildMatchesSection() {
+        LinearLayout section = new LinearLayout(activity);
+        section.setOrientation(LinearLayout.VERTICAL);
+        View title = sectionTitle("بازی‌های امروز");
+        section.addView(title);
+        if (matches == null || matches.isEmpty()) {
+            section.addView(placeholder(matches == null
+                    ? (matchesFailed ? "ارتباط با Football 360 برقرار نشد" : "در حال دریافت بازی‌ها…")
+                    : "بازی‌ای برای امروز ثبت نشده"));
+            container.addView(section);
+            return;
+        }
+        HorizontalScrollView scroller = horizontalScroller();
+        LinearLayout box = (LinearLayout) scroller.getChildAt(0);
+        RowCards rc = new RowCards();
+        rc.anchor = title;
+        for (int i = 0; i < matches.size(); i++) {
+            String tag = "matches:" + i;
+            View card = makeMatchCard(matches.get(i), rc, i, tag);
+            box.addView(card);
+        }
+        section.addView(scroller);
+        container.addView(section);
+        visualRows.add(rc);
+        tagViews.putAll(currentTags);
+        currentTags.clear();
+    }
+
+    private HorizontalScrollView horizontalScroller() {
+        LinearLayout box = new LinearLayout(activity);
+        box.setOrientation(LinearLayout.HORIZONTAL);
+        box.setGravity(Gravity.CENTER_VERTICAL);
+        box.setPadding(dp(18), dp(3), dp(18), dp(3));
+        HorizontalScrollView scroller = new HorizontalScrollView(activity);
+        scroller.setHorizontalScrollBarEnabled(false);
+        scroller.setFocusable(false);
+        scroller.setClipChildren(false);
+        scroller.setClipToPadding(false);
+        scroller.setDescendantFocusability(ViewGroup.FOCUS_AFTER_DESCENDANTS);
+        scroller.addView(box, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        return scroller;
+    }
+
+    private View makeMatchCard(Football360.Match m, RowCards rc, int index, String tag) {
+        LinearLayout card = new LinearLayout(activity);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(196), dp(46));
+        lp.setMarginEnd(dp(9));
+        card.setLayoutParams(lp);
+        card.setPadding(dp(12), dp(4), dp(12), dp(4));
+        styleFramedCard(card, 11);
+        card.setTag(tag);
+        currentTags.put(tag, card);
+
+        TextView title = new TextView(activity);
+        title.setText(m.title);
+        title.setTextSize(12.5f);
+        title.setSingleLine(true);
+        title.setEllipsize(TextUtils.TruncateAt.END);
+        title.setTextColor(Color.WHITE);
+        title.setTypeface(activity.getResources().getFont(R.font.vazirmatn_medium));
+        title.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
+        title.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
+        card.addView(title, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        TextView status = new TextView(activity);
+        status.setText(m.live ? "الان زنده" : "امروز " + Football360.timeText(m));
+        status.setTextSize(11f);
+        status.setTextColor(m.live ? 0xFFFF5A5F : 0xB3FFFFFF);
+        status.setTypeface(activity.getResources().getFont(R.font.vazirmatn_regular));
+        status.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
+        status.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
+        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        slp.topMargin = dp(1);
+        card.addView(status, slp);
+
+        card.setOnClickListener(v -> openMatch(m));
+        // No focus zoom on match cards: the white focus rim stays fully inside the card.
+        wireCard(card, rc, index);
+        card.setOnFocusChangeListener((v, focused) -> {
+            if (focused) rc.last = index;
+        });
+        rc.cards.add(card);
+        return card;
+    }
+
+    private void buildYoutubeSection() {
+        LinearLayout section = new LinearLayout(activity);
+        section.setOrientation(LinearLayout.VERTICAL);
+        View title = sectionTitle("ویدیوهای یوتیوب");
+        section.addView(title);
+        if (youtubeVideos == null || youtubeVideos.isEmpty()) {
+            section.addView(placeholder(youtubeVideos == null
+                    ? (youtubeFailed ? "دریافت ویدیوهای یوتیوب ممکن نشد" : "در حال دریافت ویدیوها…")
+                    : "ویدیوی تازه‌ای نیست؛ کانال‌ها را در تنظیمات اضافه کن"));
+            container.addView(section);
+            return;
+        }
+        HorizontalScrollView scroller = horizontalScroller();
+        LinearLayout box = (LinearLayout) scroller.getChildAt(0);
+        RowCards rc = new RowCards();
+        rc.anchor = title;
+        for (int i = 0; i < youtubeVideos.size(); i++) {
+            String tag = "youtube:" + i;
+            View card = makeYoutubeCard(youtubeVideos.get(i), rc, i, tag);
+            box.addView(card);
+        }
+        section.addView(scroller);
+        container.addView(section);
+        visualRows.add(rc);
+        tagViews.putAll(currentTags);
+        currentTags.clear();
+    }
+
+    private View makeYoutubeCard(YouTubeFeed.Video v, RowCards rc, int index, String tag) {
+        LinearLayout card = new LinearLayout(activity);
+        card.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(154), ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.setMarginEnd(dp(9));
+        card.setLayoutParams(lp);
+        card.setPadding(dp(5), dp(5), dp(5), dp(6));
+        styleFramedCard(card, 11);
+        card.setTag(tag);
+        currentTags.put(tag, card);
+
+        ImageView thumb = new ImageView(activity);
+        thumb.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        GradientDrawable ph = new GradientDrawable();
+        ph.setColor(0xFF15202B);
+        ph.setCornerRadius(dp(7));
+        thumb.setBackground(ph);
+        thumb.setClipToOutline(true);
+        thumb.setOutlineProvider(new ViewOutlineProvider() {
+            @Override
+            public void getOutline(View view, Outline outline) {
+                outline.setRoundRect(0, 0, view.getWidth(), view.getHeight(), dp(7));
+            }
+        });
+        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(80));
+        card.addView(thumb, tlp);
+        loadThumb(thumb, v.thumbUrl);
+
+        TextView title = new TextView(activity);
+        title.setText(v.title);
+        title.setTextSize(11f);
+        title.setMaxLines(2);
+        title.setEllipsize(TextUtils.TruncateAt.END);
+        title.setTextColor(Color.WHITE);
+        title.setTypeface(activity.getResources().getFont(R.font.vazirmatn_regular));
+        title.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
+        title.setPadding(0, dp(4), 0, 0);
+        card.addView(title, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        TextView channel = new TextView(activity);
+        channel.setText("@" + v.channel);
+        channel.setTextSize(10f);
+        channel.setSingleLine(true);
+        channel.setTextColor(0x99FFFFFF);
+        channel.setTypeface(activity.getResources().getFont(R.font.vazirmatn_medium));
+        channel.setPadding(0, dp(2), 0, 0);
+        card.addView(channel, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        card.setOnClickListener(view -> openYoutube(v));
+        wireCard(card, rc, index);
+        card.setOnFocusChangeListener((view, focused) -> {
+            if (focused) rc.last = index;
+        });
+        rc.cards.add(card);
+        return card;
+    }
+
+    private void loadThumb(ImageView view, String url) {
+        if (url == null || url.isEmpty()) return;
+        Bitmap cached = thumbCache.get(url);
+        if (cached != null) {
+            view.setImageBitmap(cached);
+            return;
+        }
+        view.setTag(url);
+        imgBg.execute(() -> {
+            Bitmap bmp = YouTubeFeed.fetchBitmap(url);
+            if (bmp == null) return;
+            handler.post(() -> {
+                if (closed) return;
+                thumbCache.put(url, bmp);
+                if (url.equals(view.getTag())) view.setImageBitmap(bmp);
+            });
+        });
+    }
+
+    private void wireCard(View card, RowCards row, int index) {
+        card.setOnKeyListener((v, code, event) -> {
+            if (event.getAction() != KeyEvent.ACTION_DOWN) return false;
+            if (code == KeyEvent.KEYCODE_DPAD_LEFT) {
+                if (index > 0) row.cards.get(index - 1).requestFocus();
+                return true;
+            }
+            if (code == KeyEvent.KEYCODE_DPAD_RIGHT) {
+                if (index + 1 < row.cards.size()) row.cards.get(index + 1).requestFocus();
+                return true;
+            }
+            if (code == KeyEvent.KEYCODE_DPAD_UP) {
+                moveVisualRow(row, index, -1);
+                return true;
+            }
+            if (code == KeyEvent.KEYCODE_DPAD_DOWN) {
+                moveVisualRow(row, index, 1);
+                return true;
+            }
+            return false;
+        });
+    }
+
+    private void moveVisualRow(RowCards from, int fromIndex, int dir) {
+        int i = visualRows.indexOf(from) + dir;
+        while (i >= 0 && i < visualRows.size()) {
+            RowCards r = visualRows.get(i);
+            if (!r.cards.isEmpty()) {
+                int at = Math.min(fromIndex, r.cards.size() - 1);
+                r.last = at;
+                View card = r.cards.get(at);
+                card.requestFocus();
+                scrollRowIntoView(r.anchor != null ? r.anchor : card);
+                return;
+            }
+            i += dir;
+        }
+        if (dir < 0) activity.focusDockFromShelves();
+    }
+
+    /** Brings the newly focused row (or its section title) to the top of the feed, so previous rows scroll away. */
+    private void scrollRowIntoView(final View anchor) {
+        if (anchor == null) return;
+        final View scroll = activity.findViewById(R.id.homeScroll);
+        if (!(scroll instanceof ScrollView)) return;
+        final ScrollView sv = (ScrollView) scroll;
+        sv.post(() -> {
+            if (closed || anchor.getHeight() == 0) return;
+            int y = 0;
+            View v = anchor;
+            while (v != null && v.getParent() != sv) {
+                y += v.getTop();
+                android.view.ViewParent p = v.getParent();
+                v = p instanceof View ? (View) p : null;
+            }
+            if (v == null) return;
+            int target = Math.max(0, y - dp(6));
+            if (Math.abs(sv.getScrollY() - target) > dp(4)) sv.smoothScrollTo(0, target);
+        });
+    }
+
+    private void launchApp(AppItem a) {
+        Intent i = new Intent(Intent.ACTION_MAIN).setComponent(a.component).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        try {
+            activity.startActivity(i);
+        } catch (Exception e) {
+            Toast.makeText(activity, R.string.not_available, Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void openMatch(Football360.Match m) {
+        try {
+            activity.startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(m.deepLink))
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        } catch (Exception e) {
+            Toast.makeText(activity, R.string.not_available, Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void openYoutube(YouTubeFeed.Video v) {
+        try {
+            activity.startActivity(new Intent(Intent.ACTION_VIEW,
+                    Uri.parse("https://www.youtube.com/watch?v=" + v.id))
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        } catch (Exception e) {
+            Toast.makeText(activity, R.string.not_available, Toast.LENGTH_SHORT).show();
+        }
+    }
+}

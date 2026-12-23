@@ -1,0 +1,229 @@
+package com.gathin.tvhome;
+
+import android.content.Context;
+import android.content.SharedPreferences;
+
+import java.util.ArrayList;
+import java.util.List;
+
+/** Settings of the photo wallpaper/screensaver and the shelf rows, edited in CustomizeActivity. */
+final class CustomizePrefs {
+    static final String NAME = "home_customize";
+    static final String ROW_TV = "tv";
+    static final String ROW_PHONE = "phone";
+    static final String ROW_MATCHES = "matches";
+    static final String ROW_YOUTUBE = "youtube";
+    static final String[] ALL_ROWS = {ROW_TV, ROW_PHONE, ROW_MATCHES, ROW_YOUTUBE};
+    static final String[] DEFAULT_CHANNELS = {"kouman", "filmbaz", "ehsanmansoori", "ofartdellarte", "vigiatonet"};
+    static final String DEFAULT_FOLDER = "Pictures/";
+
+    private static final String REVISION = "revision";
+    private static final String WALLPAPER_ON = "wallpaper_on";
+    private static final String FOLDER = "folder";
+    private static final String INTERVAL = "interval_sec";
+    private static final String DIM = "dim_percent";
+    private static final String SAVER_ON = "saver_on";
+    private static final String SAVER_MIN = "saver_min";
+    private static final String ORDER = "row_order";
+    private static final String VISIBLE = "row_visible2";
+    private static final String YT_CHANNELS = "youtube_channels";
+
+    private CustomizePrefs() {
+    }
+
+    static SharedPreferences prefs(Context c) {
+        return c.getSharedPreferences(NAME, Context.MODE_PRIVATE);
+    }
+
+    static int revision(Context c) {
+        return prefs(c).getInt(REVISION, 0);
+    }
+
+    static void bump(SharedPreferences.Editor e, Context c) {
+        e.putInt(REVISION, revision(c) + 1);
+    }
+
+    static boolean wallpaperOn(Context c) {
+        return prefs(c).getBoolean(WALLPAPER_ON, true);
+    }
+
+    static String folder(Context c) {
+        return prefs(c).getString(FOLDER, DEFAULT_FOLDER);
+    }
+
+    static int intervalSec(Context c) {
+        return Math.max(5, prefs(c).getInt(INTERVAL, 30));
+    }
+
+    /** 0 (bright) to 65 (dark); the photo is drawn at 1 - dim/100 opacity over black. */
+    static int dimPercent(Context c) {
+        return prefs(c).getInt(DIM, 35);
+    }
+
+    static boolean saverOn(Context c) {
+        return prefs(c).getBoolean(SAVER_ON, true);
+    }
+
+    static int saverMinutes(Context c) {
+        return Math.max(1, prefs(c).getInt(SAVER_MIN, 5));
+    }
+
+    static List<String> rowOrder(Context c) {
+        List<String> out = parse(prefs(c).getString(ORDER, ""), true);
+        for (String id : ALL_ROWS) if (!out.contains(id)) out.add(id);
+        return out;
+    }
+
+    static boolean rowVisible(Context c, String id) {
+        if (!prefs(c).contains(VISIBLE)) return true;
+        List<String> visible = parse(prefs(c).getString(VISIBLE, ""), false);
+        return visible.contains(id);
+    }
+
+    static String rowName(String id) {
+        if (ROW_PHONE.equals(id)) return "Phone Apps";
+        if (ROW_MATCHES.equals(id)) return "Football 360";
+        if (ROW_YOUTUBE.equals(id)) return "YouTube";
+        return "TV Apps";
+    }
+
+    /** Configured YouTube handles or channel IDs ("kouman", "UC..."). */
+    static List<String> youtubeChannels(Context c) {
+        String csv = prefs(c).getString(YT_CHANNELS, null);
+        if (csv == null) {
+            List<String> out = new ArrayList<>();
+            for (String s : DEFAULT_CHANNELS) out.add(s);
+            return out;
+        }
+        List<String> out = new ArrayList<>();
+        for (String s : csv.split(",")) {
+            String n = normalizeChannel(s);
+            if (!n.isEmpty() && !containsIgnoreCase(out, n)) out.add(n);
+        }
+        return out;
+    }
+
+    /** Accepts "@handle", a channel URL, or a UC... channel id; returns what to store. */
+    static String normalizeChannel(String raw) {
+        if (raw == null) return "";
+        String s = raw.trim();
+        if (s.isEmpty()) return "";
+        int q = s.indexOf('?');
+        if (q >= 0) s = s.substring(0, q);
+        int hash = s.indexOf('#');
+        if (hash >= 0) s = s.substring(0, hash);
+        while (s.endsWith("/")) s = s.substring(0, s.length() - 1);
+        java.util.regex.Matcher id = java.util.regex.Pattern.compile("channel/(UC[A-Za-z0-9_-]{22})").matcher(s);
+        if (id.find()) return id.group(1);
+        if (s.matches("UC[A-Za-z0-9_-]{22}")) return s;
+        java.util.regex.Matcher at = java.util.regex.Pattern.compile("@([A-Za-z0-9._-]+)").matcher(s);
+        if (at.find()) return at.group(1);
+        int slash = s.lastIndexOf('/');
+        if (slash >= 0) s = s.substring(slash + 1);
+        return s.startsWith("@") ? s.substring(1) : s;
+    }
+
+    private static boolean containsIgnoreCase(List<String> list, String value) {
+        for (String s : list) if (s.equalsIgnoreCase(value)) return true;
+        return false;
+    }
+
+    static void addYoutubeChannel(Context c, String raw) {
+        String n = normalizeChannel(raw);
+        if (n.isEmpty()) return;
+        List<String> list = youtubeChannels(c);
+        if (containsIgnoreCase(list, n)) return;
+        list.add(n);
+        setYoutubeChannels(c, list);
+    }
+
+    static void removeYoutubeChannel(Context c, String channel) {
+        List<String> list = youtubeChannels(c);
+        List<String> out = new ArrayList<>();
+        for (String s : list) if (!s.equalsIgnoreCase(channel)) out.add(s);
+        if (out.size() != list.size()) setYoutubeChannels(c, out);
+    }
+
+    static void setYoutubeChannels(Context c, List<String> list) {
+        SharedPreferences.Editor e = prefs(c).edit().putString(YT_CHANNELS, join(list));
+        bump(e, c);
+        e.apply();
+    }
+
+    /** Parses a saved comma list; the old "apps" row becomes the separate TV and phone app grids. */
+    private static List<String> parse(String csv, boolean useDefault) {
+        List<String> out = new ArrayList<>();
+        if (csv != null && !csv.isEmpty()) {
+            for (String s : csv.split(",")) {
+                if (s.equals("apps")) {
+                    if (!out.contains(ROW_TV)) out.add(ROW_TV);
+                    if (!out.contains(ROW_PHONE)) out.add(ROW_PHONE);
+                } else if (!s.isEmpty() && !out.contains(s)) {
+                    out.add(s);
+                }
+            }
+        } else if (useDefault) {
+            for (String s : ALL_ROWS) out.add(s);
+        }
+        return out;
+    }
+
+    static String join(List<String> list) {
+        StringBuilder sb = new StringBuilder();
+        for (String s : list) {
+            if (sb.length() > 0) sb.append(',');
+            sb.append(s);
+        }
+        return sb.toString();
+    }
+
+    static void setOrder(Context c, List<String> order) {
+        SharedPreferences.Editor e = prefs(c).edit().putString(ORDER, join(order));
+        bump(e, c);
+        e.apply();
+    }
+
+    static void setWallpaperOn(Context c, boolean on) {
+        SharedPreferences.Editor e = prefs(c).edit().putBoolean(WALLPAPER_ON, on);
+        bump(e, c);
+        e.apply();
+    }
+
+    static void setFolder(Context c, String folder) {
+        SharedPreferences.Editor e = prefs(c).edit().putString(FOLDER, folder);
+        bump(e, c);
+        e.apply();
+    }
+
+    static void setIntervalSec(Context c, int sec) {
+        SharedPreferences.Editor e = prefs(c).edit().putInt(INTERVAL, sec);
+        bump(e, c);
+        e.apply();
+    }
+
+    static void setDimPercent(Context c, int dim) {
+        SharedPreferences.Editor e = prefs(c).edit().putInt(DIM, dim);
+        bump(e, c);
+        e.apply();
+    }
+
+    static void setSaverOn(Context c, boolean on) {
+        SharedPreferences.Editor e = prefs(c).edit().putBoolean(SAVER_ON, on);
+        bump(e, c);
+        e.apply();
+    }
+
+    static void setSaverMinutes(Context c, int min) {
+        SharedPreferences.Editor e = prefs(c).edit().putInt(SAVER_MIN, min);
+        bump(e, c);
+        e.apply();
+    }
+
+    static void setVisible(Context c, String id, boolean on) {
+        List<String> visible = new ArrayList<>();
+        for (String s : ALL_ROWS) if ((s.equals(id) ? on : rowVisible(c, s))) visible.add(s);
+        SharedPreferences.Editor e = prefs(c).edit().putString(VISIBLE, join(visible));
+        bump(e, c);
+        e.apply();
+    }
+}
