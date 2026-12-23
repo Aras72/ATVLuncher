@@ -57,6 +57,7 @@ import android.text.style.RelativeSizeSpan;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.KeyEvent;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.SoundEffectConstants;
 import android.view.ViewGroup;
@@ -373,6 +374,8 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
     private PopupWindow openPopup;
     /** Reorder mode is on (top-bar button). */
     private boolean reordering;
+    /** Mouse / air mouse: hovering moves the focus to what is under the pointer. */
+    private PointerHover pointerHover;
     /** Key of the tile being carried in reorder mode, or null. */
     private String movingKey;
     /** Tile order when reorder mode started, to save only when something moved. */
@@ -498,6 +501,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_main);
+        pointerHover = new PointerHover(this);
         homeScroll = findViewById(R.id.homeScroll);
         homeScroll.setClipChildren(true);
         homeScroll.setClipToOutline(true);
@@ -1650,6 +1654,15 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
             return true;
         }
         return super.dispatchKeyEvent(event);   // arrows navigate; OK on a top-bar pill works as usual
+    }
+
+    /** Air mouse / mouse: the pointer moves the focus; reorder mode and open popups keep to the remote's keys. */
+    @Override
+    public boolean dispatchGenericMotionEvent(MotionEvent event) {
+        if (!reordering && openPopup == null && pointerHover != null) {
+            pointerHover.handle(getWindow().getDecorView(), event);
+        }
+        return super.dispatchGenericMotionEvent(event);
     }
 
     /** Adapter position of the focused tile, or -1 when focus is not on a tile. */
