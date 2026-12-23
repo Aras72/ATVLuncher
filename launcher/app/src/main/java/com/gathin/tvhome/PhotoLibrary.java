@@ -69,6 +69,7 @@ final class PhotoLibrary {
         if (!hasPermission(c)) return out;
         String col = Build.VERSION.SDK_INT >= 29 ? MediaStore.Images.Media.RELATIVE_PATH : null;
         if (col == null) return out;
+        String dir = CustomizePrefs.normalizeFolder(folder);
         try (Cursor cur = c.getContentResolver().query(MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
                 new String[]{MediaStore.Images.Media._ID, col}, null, null,
                 MediaStore.Images.Media.DISPLAY_NAME + " COLLATE NOCASE ASC")) {
@@ -77,7 +78,7 @@ final class PhotoLibrary {
                     String path = cur.getString(1);
                     if (path == null) continue;
                     String norm = path.endsWith("/") ? path : path + "/";
-                    if (norm.startsWith(folder)) {
+                    if (norm.startsWith(dir)) {
                         out.add(ContentUris.withAppendedId(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, cur.getLong(0)));
                     }
                 }

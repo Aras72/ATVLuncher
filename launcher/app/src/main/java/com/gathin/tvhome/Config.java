@@ -100,7 +100,7 @@ final class Config {
     final boolean vpnPill;
     /** Language tag the launcher shows itself in instead of the TV's, or "" for the TV's (config.xml, locale). */
     final String locale;
-    /** Current weather for Pardis under the date (config.xml, show_weather). */
+    /** Current weather under the date (config.xml, show_weather); the city is selected in the wallpaper settings. */
     final boolean showWeather;
     /** Keep only the dock in the tile grid; the other apps are shown as a sideways row of shelves (dock_only). */
     final boolean dockOnly;

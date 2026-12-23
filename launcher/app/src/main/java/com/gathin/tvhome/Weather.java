@@ -8,26 +8,44 @@ import java.io.IOException;
 import java.io.InputStreamReader;
 import java.net.HttpURLConnection;
 import java.net.URL;
+import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Locale;
 
-/** MET Norway (api.met.no) forecast for Pardis: no API key, and reachable from Iran without a proxy. */
+/** MET Norway (api.met.no) forecast and Open-Meteo city lookup: no API key needed. */
 final class Weather {
 
-    /** Pardis, Tehran: 35.744 N, 51.874 E. */
-    private static final String ENDPOINT =
-            "https://api.met.no/weatherapi/locationforecast/2.0/compact?lat=35.744&lon=51.874";
+    private static final String UA = "CleanYourTV/3.8 (personal launcher)";
+
+    static final class Place {
+        final String name, label;
+        final double lat, lon;
+
+        Place(String name, String label, double lat, double lon) {
+            this.name = name;
+            this.label = label;
+            this.lat = lat;
+            this.lon = lon;
+        }
+    }
 
     private Weather() {
     }
 
+    static String endpoint(double lat, double lon) {
+        return String.format(Locale.US,
+                "https://api.met.no/weatherapi/locationforecast/2.0/compact?lat=%.4f&lon=%.4f", lat, lon);
+    }
+
     /** Blocking fetch: call off the main thread. */
-    static String fetch(String place) throws IOException {
-        HttpURLConnection c = (HttpURLConnection) new URL(ENDPOINT).openConnection();
+    static String fetch(String place, double lat, double lon) throws IOException {
+        HttpURLConnection c = (HttpURLConnection) new URL(endpoint(lat, lon)).openConnection();
         c.setConnectTimeout(6000);
         c.setReadTimeout(6000);
         c.setRequestProperty("Accept", "application/json");
-        c.setRequestProperty("User-Agent", "CleanYourTV/3.8 (personal launcher)");
+        c.setRequestProperty("User-Agent", UA);
         try {
             if (c.getResponseCode() != HttpURLConnection.HTTP_OK) {
                 throw new IOException("HTTP " + c.getResponseCode());
@@ -54,6 +72,88 @@ final class Weather {
         } finally {
             c.disconnect();
         }
+    }
+
+    /** Blocking city lookup for the wallpaper/weather settings screen: call off the main thread. */
+    static List<Place> search(String query) throws IOException {
+        List<Place> out = new ArrayList<>();
+        String q = query == null ? "" : query.trim();
+        if (q.isEmpty()) return out;
+        String url = "https://geocoding-api.open-meteo.com/v1/search?name="
+                + URLEncoder.encode(q, "UTF-8") + "&count=8&language=fa&format=json";
+        HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
+        c.setConnectTimeout(6000);
+        c.setReadTimeout(6000);
+        c.setRequestProperty("Accept", "application/json");
+        c.setRequestProperty("User-Agent", UA);
+        try {
+            if (c.getResponseCode() != HttpURLConnection.HTTP_OK) {
+                throw new IOException("HTTP " + c.getResponseCode());
+            }
+            StringBuilder body = new StringBuilder();
+            try (BufferedReader r = new BufferedReader(new InputStreamReader(c.getInputStream(), StandardCharsets.UTF_8))) {
+                String line;
+                while ((line = r.readLine()) != null && body.length() < 65536) body.append(line).append('\n');
+            }
+            String json = body.toString();
+            List<Place> found = parsePlaces(json);
+            // The default city is not in Open-Meteo's list for its own name; keep it selectable.
+            if (isDefaultCityQuery(q)) {
+                Place fallback = new Place(CustomizePrefs.DEFAULT_WEATHER_PLACE,
+                        placeLabel(CustomizePrefs.DEFAULT_WEATHER_PLACE, "استان تهران", "ایران"),
+                        CustomizePrefs.DEFAULT_WEATHER_LAT, CustomizePrefs.DEFAULT_WEATHER_LON);
+                boolean present = false;
+                for (Place p : found) {
+                    if (p.name.equals(fallback.name)) { present = true; break; }
+                }
+                if (!present) found.add(0, fallback);
+            }
+            return found;
+        } finally {
+            c.disconnect();
+        }
+    }
+
+    static boolean isDefaultCityQuery(String query) {
+        String q = query == null ? "" : query.trim().replace('ي', 'ی').replace('ك', 'ک');
+        return q.equalsIgnoreCase("Pardis") || q.equals("پردیس");
+    }
+
+    static List<Place> parsePlaces(String json) {
+        List<Place> out = new ArrayList<>();
+        try {
+            org.json.JSONArray results = new JSONObject(json).optJSONArray("results");
+            if (results == null) return out;
+            for (int i = 0; i < results.length(); i++) {
+                JSONObject o = results.optJSONObject(i);
+                if (o == null) continue;
+                String name = o.optString("name", "").trim();
+                double lat = o.optDouble("latitude", Double.NaN);
+                double lon = o.optDouble("longitude", Double.NaN);
+                if (name.isEmpty() || Double.isNaN(lat) || Double.isNaN(lon)) continue;
+                String admin = o.optString("admin1", "");
+                String country = o.optString("country", "");
+                out.add(new Place(name, placeLabel(name, admin, country), lat, lon));
+            }
+        } catch (Exception ignored) {
+            // Unreadable response: the settings screen says the city was not found.
+        }
+        return out;
+    }
+
+    /** e.g. "تهران، استان تهران، ایران". */
+    static String placeLabel(String name, String admin1, String country) {
+        StringBuilder sb = new StringBuilder(name == null ? "" : name.trim());
+        appendPart(sb, admin1, name);
+        appendPart(sb, country, name);
+        return sb.toString();
+    }
+
+    private static void appendPart(StringBuilder sb, String part, String first) {
+        String p = part == null ? "" : part.trim();
+        if (p.isEmpty() || p.equals(first) || sb.toString().endsWith("، " + p)) return;
+        if (sb.length() > 0) sb.append("، ");
+        sb.append(p);
     }
 
     /** e.g. "پردیس ۸° · نیمه‌ابری". */

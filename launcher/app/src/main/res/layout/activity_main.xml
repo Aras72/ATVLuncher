@@ -319,7 +319,7 @@
                             android:textAllCaps="true"
                             android:visibility="gone" />
 
-                        <!-- Pardis weather under the date (show_weather). -->
+                        <!-- Weather under the date (show_weather); the city is picked in settings. -->
                         <TextView
                             android:id="@+id/weatherLine"
                             android:gravity="left"

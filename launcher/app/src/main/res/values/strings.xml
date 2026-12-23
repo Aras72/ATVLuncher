@@ -160,6 +160,6 @@
     <string name="clock_format_system">System</string>
     <string name="clock_format_12">12-hour</string>
     <string name="weather_place">پردیس</string>
-    <string name="customize_title">تنظیمات پس‌زمینه، اسکرین‌سیور و ردیف‌ها</string>
+    <string name="customize_title">تنظیمات پس‌زمینه، آب‌وهوا، اسکرین‌سیور و ردیف‌ها</string>
     <string name="clock_format_24">24-hour</string>
 </resources>

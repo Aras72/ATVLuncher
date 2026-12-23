@@ -10,16 +10,20 @@ import android.view.KeyEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowManager;
+import android.text.InputType;
 import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
+import android.widget.Toast;
 
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 /** TV settings: photo wallpaper, photo screensaver, and order/visibility of the Home sections. */
 public class CustomizeActivity extends Activity {
@@ -33,6 +37,7 @@ public class CustomizeActivity extends Activity {
     private int folderIndex;
     private String lastKey;
     private float density;
+    private final ExecutorService searchBg = Executors.newSingleThreadExecutor();
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -61,6 +66,12 @@ public class CustomizeActivity extends Activity {
         build();
     }
 
+    @Override
+    protected void onDestroy() {
+        searchBg.shutdownNow();
+        super.onDestroy();
+    }
+
     private int dp(int v) {
         return Math.round(v * density);
     }
@@ -83,6 +94,10 @@ public class CustomizeActivity extends Activity {
                 ? "OK changes a value. Changes save immediately."
                 : "Photo access is off, so only the saved folder is listed.");
 
+        addSection("WEATHER");
+        addHint("Weather under the date on Home (MET Norway).");
+        addRow("weather_city", "City", CustomizePrefs.weatherPlace(this), v -> showCitySearchDialog(), null);
+
         addSection("WALLPAPER");
         addRow("wallpaper", "Photo wallpaper", CustomizePrefs.wallpaperOn(this) ? "On" : "Off",
                 v -> {
@@ -91,12 +106,13 @@ public class CustomizeActivity extends Activity {
                 }, null);
         String folder = CustomizePrefs.folder(this);
         int count = PhotoLibrary.images(this, folder).size();
-        addRow("folder", "Folder", folderLabel(folder) + " (" + count + ")", v -> cycleFolder(1),
+        addRow("folder", "Folder", folderLabel(folder) + " (" + count + ")", v -> showFolderDialog(),
                 (v, code, event) -> {
                     if (code == KeyEvent.KEYCODE_DPAD_RIGHT) { cycleFolder(1); return true; }
                     if (code == KeyEvent.KEYCODE_DPAD_LEFT) { cycleFolder(-1); return true; }
                     return false;
                 });
+        addHint("Folder: OK edits the path · Left/Right picks a folder with photos.");
         addRow("interval", "Change every", durationLabel(CustomizePrefs.intervalSec(this)),
                 v -> {
                     CustomizePrefs.setIntervalSec(this, nextIn(INTERVALS, CustomizePrefs.intervalSec(this)));
@@ -177,6 +193,106 @@ public class CustomizeActivity extends Activity {
                 })
                 .setNegativeButton("Cancel", (d, w) -> lastKey = "yt_add")
                 .create();
+        dialog.setOnShowListener(d -> {
+            edit.requestFocus();
+            if (dialog.getWindow() != null) {
+                dialog.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE);
+            }
+        });
+        dialog.show();
+    }
+
+    private void showCitySearchDialog() {
+        String current = CustomizePrefs.weatherPlace(this);
+        final EditText edit = dialogInput(current);
+        edit.setHint("City name, e.g. Tehran or Mashhad");
+        edit.setSelectAllOnFocus(true);
+        AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle("Weather city")
+                .setMessage("Search by city name, then pick one of the results.")
+                .setView(edit)
+                .setPositiveButton("Search", (d, w) -> searchCity(edit.getText().toString()))
+                .setNegativeButton("Cancel", (d, w) -> lastKey = "weather_city")
+                .create();
+        showInputDialog(dialog, edit);
+    }
+
+    private void searchCity(final String query) {
+        lastKey = "weather_city";
+        final String q = query == null ? "" : query.trim();
+        if (q.isEmpty()) {
+            Toast.makeText(this, "Type a city name first.", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        Toast.makeText(this, "Searching…", Toast.LENGTH_SHORT).show();
+        if (searchBg.isShutdown()) return;
+        searchBg.execute(() -> {
+            List<Weather.Place> found = null;
+            try {
+                found = Weather.search(q);
+            } catch (Exception ignored) {
+                // Toast below tells the user to check the connection.
+            }
+            final List<Weather.Place> results = found;
+            runOnUiThread(() -> {
+                if (isFinishing() || isDestroyed()) return;
+                if (results == null) {
+                    Toast.makeText(this, "City search failed. Check the connection.", Toast.LENGTH_SHORT).show();
+                    return;
+                }
+                if (results.isEmpty()) {
+                    Toast.makeText(this, "City not found.", Toast.LENGTH_SHORT).show();
+                    return;
+                }
+                String[] labels = new String[results.size()];
+                for (int i = 0; i < labels.length; i++) labels[i] = results.get(i).label;
+                new AlertDialog.Builder(this)
+                        .setTitle("Choose city")
+                        .setItems(labels, (d, which) -> {
+                            Weather.Place p = results.get(which);
+                            CustomizePrefs.setWeatherCity(this, p.name, p.lat, p.lon);
+                            lastKey = "weather_city";
+                            build();
+                        })
+                        .setNegativeButton("Cancel", (d, w) -> lastKey = "weather_city")
+                        .show();
+            });
+        });
+    }
+
+    private void showFolderDialog() {
+        String current = CustomizePrefs.folder(this);
+        final EditText edit = dialogInput(current.substring(0, current.length() - 1));
+        edit.setHint("Pictures/Wallpapers");
+        AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle("Wallpaper folder")
+                .setMessage("Shared-storage folder, e.g. Pictures/Wallpapers")
+                .setView(edit)
+                .setPositiveButton("Save", (d, w) -> {
+                    CustomizePrefs.setFolder(this, edit.getText().toString());
+                    lastKey = "folder";
+                    loadFolders();
+                    build();
+                })
+                .setNegativeButton("Cancel", (d, w) -> lastKey = "folder")
+                .create();
+        showInputDialog(dialog, edit);
+    }
+
+    private EditText dialogInput(String value) {
+        EditText edit = new EditText(this);
+        edit.setSingleLine(true);
+        edit.setInputType(InputType.TYPE_CLASS_TEXT);
+        edit.setText(value);
+        edit.setTextSize(16f);
+        edit.setTextColor(Color.WHITE);
+        edit.setHintTextColor(0x80FFFFFF);
+        int pad = dp(18);
+        edit.setPadding(pad, pad, pad, pad);
+        return edit;
+    }
+
+    private void showInputDialog(AlertDialog dialog, EditText edit) {
         dialog.setOnShowListener(d -> {
             edit.requestFocus();
             if (dialog.getWindow() != null) {

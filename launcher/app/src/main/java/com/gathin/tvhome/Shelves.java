@@ -78,7 +78,7 @@ final class Shelves {
     private final MainActivity activity;
     private final LinearLayout container;
     private final Handler handler = new Handler(Looper.getMainLooper());
-    private final ExecutorService bg = Executors.newSingleThreadExecutor();
+    private final ExecutorService bg = Executors.newFixedThreadPool(3);
     private final ExecutorService imgBg = Executors.newFixedThreadPool(2);
     private final List<RowCards> visualRows = new ArrayList<>();
     private final Map<String, View> tagViews = new HashMap<>();
@@ -90,6 +90,9 @@ final class Shelves {
     private List<Football360.Match> matches;
     private boolean matchesLoaded;
     private boolean matchesFailed;
+    private List<ImdbNewMovies.Movie> movies;
+    private boolean moviesLoaded;
+    private boolean moviesFailed;
     private List<YouTubeFeed.Video> youtubeVideos;
     private boolean youtubeLoaded;
     private boolean youtubeFailed;
@@ -97,6 +100,7 @@ final class Shelves {
     private boolean active;
     private boolean closed;
     private boolean fetching;
+    private boolean fetchingMovies;
     private boolean fetchingYoutube;
     /** Move mode: the app being reordered with the arrows, and its section and list index. */
     private boolean moving;
@@ -109,6 +113,14 @@ final class Shelves {
             if (!active || closed) return;
             fetchMatches();
             handler.postDelayed(this, 5 * 60_000L);
+        }
+    };
+    private final Runnable pollMovies = new Runnable() {
+        @Override
+        public void run() {
+            if (!active || closed) return;
+            fetchMovies();
+            handler.postDelayed(this, 60 * 60_000L);
         }
     };
     private final Runnable pollYoutube = new Runnable() {
@@ -133,14 +145,17 @@ final class Shelves {
         if (closed) return;
         active = true;
         handler.removeCallbacks(pollMatches);
+        handler.removeCallbacks(pollMovies);
         handler.removeCallbacks(pollYoutube);
         handler.post(pollMatches);
+        handler.post(pollMovies);
         handler.post(pollYoutube);
     }
 
     void stop() {
         active = false;
         handler.removeCallbacks(pollMatches);
+        handler.removeCallbacks(pollMovies);
         handler.removeCallbacks(pollYoutube);
     }
 
@@ -367,6 +382,32 @@ final class Shelves {
         });
     }
 
+    private void fetchMovies() {
+        if (fetchingMovies || closed) return;
+        fetchingMovies = true;
+        bg.execute(() -> {
+            List<ImdbNewMovies.Movie> got = null;
+            try {
+                got = ImdbNewMovies.fetch();
+            } catch (Exception e) {
+                Log.w(TAG, "IMDb fetch failed", e);
+            }
+            final List<ImdbNewMovies.Movie> result = got;
+            handler.post(() -> {
+                fetchingMovies = false;
+                if (closed) return;
+                if (result != null) {
+                    movies = result;
+                    moviesLoaded = true;
+                    moviesFailed = false;
+                } else {
+                    moviesFailed = true;
+                }
+                rebuildRows();
+            });
+        });
+    }
+
     private void fetchYoutube() {
         if (fetchingYoutube || closed) return;
         fetchingYoutube = true;
@@ -416,6 +457,7 @@ final class Shelves {
             if (!CustomizePrefs.rowVisible(activity, id)) continue;
             if (CustomizePrefs.ROW_TV.equals(id)) buildTvSection();
             else if (CustomizePrefs.ROW_PHONE.equals(id)) buildPhoneSection();
+            else if (CustomizePrefs.ROW_MOVIES.equals(id)) buildMoviesSection();
             else if (CustomizePrefs.ROW_MATCHES.equals(id)) buildMatchesSection();
             else if (CustomizePrefs.ROW_YOUTUBE.equals(id)) buildYoutubeSection();
         }
@@ -722,6 +764,93 @@ final class Shelves {
         container.addView(section);
     }
 
+    private void buildMoviesSection() {
+        LinearLayout section = new LinearLayout(activity);
+        section.setOrientation(LinearLayout.VERTICAL);
+        View title = sectionTitle("فیلم‌های جدید");
+        section.addView(title);
+        if (movies == null || movies.isEmpty()) {
+            section.addView(placeholder(movies == null
+                    ? (moviesFailed ? "ارتباط با IMDb برقرار نشد" : "در حال دریافت فیلم‌ها از IMDb…")
+                    : "فیلم تازه‌ای برای نمایش نیست"));
+            container.addView(section);
+            return;
+        }
+        HorizontalScrollView scroller = horizontalScroller();
+        LinearLayout box = (LinearLayout) scroller.getChildAt(0);
+        RowCards rc = new RowCards();
+        rc.anchor = title;
+        for (int i = 0; i < movies.size(); i++) {
+            String tag = "movies:" + i;
+            View card = makeMovieCard(movies.get(i), rc, i, tag);
+            box.addView(card);
+        }
+        section.addView(scroller);
+        container.addView(section);
+        visualRows.add(rc);
+        tagViews.putAll(currentTags);
+        currentTags.clear();
+    }
+
+    private View makeMovieCard(ImdbNewMovies.Movie m, RowCards rc, int index, String tag) {
+        LinearLayout card = new LinearLayout(activity);
+        card.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(116), ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.setMarginEnd(dp(9));
+        card.setLayoutParams(lp);
+        card.setPadding(dp(5), dp(5), dp(5), dp(6));
+        styleFramedCard(card, 11);
+        card.setTag(tag);
+        currentTags.put(tag, card);
+
+        ImageView poster = new ImageView(activity);
+        poster.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        GradientDrawable ph = new GradientDrawable();
+        ph.setColor(0xFF15202B);
+        ph.setCornerRadius(dp(7));
+        poster.setBackground(ph);
+        poster.setClipToOutline(true);
+        poster.setOutlineProvider(new ViewOutlineProvider() {
+            @Override
+            public void getOutline(View view, Outline outline) {
+                outline.setRoundRect(0, 0, view.getWidth(), view.getHeight(), dp(7));
+            }
+        });
+        card.addView(poster, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(156)));
+        loadThumb(poster, m.posterUrl);
+
+        TextView title = new TextView(activity);
+        title.setText(m.title);
+        title.setTextSize(11f);
+        title.setMaxLines(2);
+        title.setEllipsize(TextUtils.TruncateAt.END);
+        title.setTextColor(Color.WHITE);
+        title.setTypeface(activity.getResources().getFont(R.font.vazirmatn_regular));
+        title.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
+        title.setPadding(0, dp(4), 0, 0);
+        card.addView(title, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        TextView meta = new TextView(activity);
+        meta.setText(ImdbNewMovies.metaText(m));
+        meta.setTextSize(10f);
+        meta.setSingleLine(true);
+        meta.setTextColor(0x99FFFFFF);
+        meta.setTypeface(activity.getResources().getFont(R.font.vazirmatn_medium));
+        meta.setPadding(0, dp(2), 0, 0);
+        card.addView(meta, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        card.setOnClickListener(v -> openMovie(m));
+        wireCard(card, rc, index);
+        card.setOnFocusChangeListener((v, focused) -> {
+            if (focused) rc.last = index;
+        });
+        rc.cards.add(card);
+        return card;
+    }
+
     private void buildMatchesSection() {
         LinearLayout section = new LinearLayout(activity);
         section.setOrientation(LinearLayout.VERTICAL);
@@ -1012,6 +1141,22 @@ final class Shelves {
         Intent i = new Intent(Intent.ACTION_MAIN).setComponent(a.component).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         try {
             activity.startActivity(i);
+        } catch (Exception e) {
+            Toast.makeText(activity, R.string.not_available, Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void openMovie(ImdbNewMovies.Movie m) {
+        String url = "https://www.imdb.com/title/" + m.id + "/";
+        Intent web = new Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        try {
+            activity.startActivity(new Intent(web).setPackage("com.imdb.mobile"));
+            return;
+        } catch (Exception ignored) {
+            // IMDb app is not installed: open the same title page in the browser.
+        }
+        try {
+            activity.startActivity(web);
         } catch (Exception e) {
             Toast.makeText(activity, R.string.not_available, Toast.LENGTH_SHORT).show();
         }

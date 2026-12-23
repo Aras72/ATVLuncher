@@ -304,7 +304,7 @@
     <!-- Show the Solar Hijri (Shamsi) date used in Iran and Afghanistan, e.g. "۱ دی ۱۴۰۵", under the
          Gregorian date. On for this TV. -->
     <bool name="shamsi_date">true</bool>
-    <!-- Current weather for Pardis under the date (Open-Meteo, needs INTERNET). On for this TV. -->
+    <!-- Current weather under the date (MET Norway, needs INTERNET). The city is chosen in the wallpaper settings screen. -->
     <bool name="show_weather">true</bool>
     <!-- Lunisolar (Vietnamese / Chinese / Korean) date under the date; config.json lunar_date, lunar_utc_offset (7, 8 or 9, default by locale). -->
     <bool name="lunar_date">false</bool>

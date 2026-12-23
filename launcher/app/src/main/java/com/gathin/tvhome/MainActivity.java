@@ -217,7 +217,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
     private boolean lunar;
     private int lunarOffset;
     private TextView stats;
-    /** Weather for Pardis under the date (config.xml show_weather). */
+    /** Weather under the date (config.xml show_weather); the city is set in CustomizeActivity. */
     private TextView weatherLine;
     private boolean showWeather;
     private HandlerThread weatherThread;
@@ -2463,12 +2463,16 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
 
     // ---- weather under the date (config.xml show_weather) ----------------------------------------
 
-    /** Refreshes Open-Meteo every 30 minutes while Home is resumed; a failed fetch keeps the cached line. */
+    /** Refreshes MET Norway every 30 minutes while Home is resumed; a failed fetch keeps the cached line. */
     private void startWeather() {
         if (weatherThread != null) return;
+        final String place = CustomizePrefs.weatherPlace(this);
+        final float lat = CustomizePrefs.weatherLat(this);
+        final float lon = CustomizePrefs.weatherLon(this);
+        final String cityKey = place + "|" + lat + "|" + lon;
         SharedPreferences prefs = getSharedPreferences(WEATHER_PREFS, MODE_PRIVATE);
-        String cached = prefs.getString("text", "");
-        if (!cached.isEmpty()) weatherLine.setText(cached);
+        String cached = cityKey.equals(prefs.getString("city", "")) ? prefs.getString("text", "") : "";
+        weatherLine.setText(cached);
         long age = System.currentTimeMillis() - prefs.getLong("at", 0L);
         boolean fresh = !cached.isEmpty() && age >= 0 && age < WEATHER_REFRESH_MS;
         HandlerThread thread = new HandlerThread("weather");
@@ -2484,7 +2488,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
                 if (!fresh) {
                     String got = null;
                     try {
-                        got = Weather.fetch(getString(R.string.weather_place));
+                        got = Weather.fetch(place, lat, lon);
                     } catch (Exception e) {
                         // Offline or a bad response: keep the cached line, retry sooner than the normal refresh.
                         android.util.Log.w("TvHomeWeather", "fetch failed", e);
@@ -2492,7 +2496,8 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
                     if (weatherBg != bg) return;
                     if (got != null) {
                         final String text = got;
-                        prefs.edit().putString("text", text).putLong("at", System.currentTimeMillis()).apply();
+                        prefs.edit().putString("text", text).putString("city", cityKey)
+                                .putLong("at", System.currentTimeMillis()).apply();
                         handler.post(() -> {
                             if (showWeather && weatherBg == bg) weatherLine.setText(text);
                         });

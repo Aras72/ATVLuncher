@@ -11,11 +11,15 @@ final class CustomizePrefs {
     static final String NAME = "home_customize";
     static final String ROW_TV = "tv";
     static final String ROW_PHONE = "phone";
+    static final String ROW_MOVIES = "movies";
     static final String ROW_MATCHES = "matches";
     static final String ROW_YOUTUBE = "youtube";
-    static final String[] ALL_ROWS = {ROW_TV, ROW_PHONE, ROW_MATCHES, ROW_YOUTUBE};
+    static final String[] ALL_ROWS = {ROW_TV, ROW_PHONE, ROW_MOVIES, ROW_MATCHES, ROW_YOUTUBE};
     static final String[] DEFAULT_CHANNELS = {"kouman", "filmbaz", "ehsanmansoori", "ofartdellarte", "vigiatonet"};
     static final String DEFAULT_FOLDER = "Pictures/";
+    static final String DEFAULT_WEATHER_PLACE = "پردیس";
+    static final float DEFAULT_WEATHER_LAT = 35.744f;
+    static final float DEFAULT_WEATHER_LON = 51.874f;
 
     private static final String REVISION = "revision";
     private static final String WALLPAPER_ON = "wallpaper_on";
@@ -25,10 +29,13 @@ final class CustomizePrefs {
     private static final String SAVER_ON = "saver_on";
     private static final String SAVER_MIN = "saver_min";
     private static final String ORDER = "row_order";
-    private static final String VISIBLE = "row_visible2";
+    private static final String VISIBLE = "row_visible3";
     private static final String YT_CHANNELS = "youtube_channels";
     private static final String TV_ORDER = "tv_app_order";
     private static final String PHONE_ORDER = "phone_app_order";
+    private static final String WEATHER_PLACE = "weather_place";
+    private static final String WEATHER_LAT = "weather_lat";
+    private static final String WEATHER_LON = "weather_lon";
 
     private CustomizePrefs() {
     }
@@ -50,7 +57,26 @@ final class CustomizePrefs {
     }
 
     static String folder(Context c) {
-        return prefs(c).getString(FOLDER, DEFAULT_FOLDER);
+        return normalizeFolder(prefs(c).getString(FOLDER, DEFAULT_FOLDER));
+    }
+
+    /** Shared-storage folder for wallpaper photos, normalized like MediaStore's "Pictures/Walls/". */
+    static String normalizeFolder(String raw) {
+        if (raw == null) return DEFAULT_FOLDER;
+        String s = raw.trim().replace('\\', '/');
+        while (s.length() > 1 && (s.startsWith("\"") || s.startsWith("'"))) s = s.substring(1);
+        while (s.length() > 1 && (s.endsWith("\"") || s.endsWith("'"))) s = s.substring(0, s.length() - 1);
+        while (s.contains("//")) s = s.replace("//", "/");
+        String lower = s.toLowerCase(java.util.Locale.ROOT);
+        for (String prefix : new String[]{"/storage/emulated/0/", "storage/emulated/0/", "/sdcard/", "sdcard/"}) {
+            if (lower.startsWith(prefix)) {
+                s = s.substring(prefix.length());
+                break;
+            }
+        }
+        while (s.startsWith("/")) s = s.substring(1);
+        if (s.isEmpty() || s.equals(".")) return DEFAULT_FOLDER;
+        return s.endsWith("/") ? s : s + "/";
     }
 
     static int intervalSec(Context c) {
@@ -71,8 +97,19 @@ final class CustomizePrefs {
     }
 
     static List<String> rowOrder(Context c) {
-        List<String> out = parse(prefs(c).getString(ORDER, ""), true);
+        return fixRowOrder(parse(prefs(c).getString(ORDER, ""), true));
+    }
+
+    /** Adds rows missing from an old saved order; IMDb movies joins above Football 360. */
+    static List<String> fixRowOrder(List<String> order) {
+        List<String> out = new ArrayList<>(order);
+        boolean hadMovies = out.contains(ROW_MOVIES);
         for (String id : ALL_ROWS) if (!out.contains(id)) out.add(id);
+        if (!hadMovies) {
+            out.remove(ROW_MOVIES);
+            int at = out.indexOf(ROW_MATCHES);
+            out.add(at >= 0 ? at : out.size(), ROW_MOVIES);
+        }
         return out;
     }
 
@@ -84,6 +121,7 @@ final class CustomizePrefs {
 
     static String rowName(String id) {
         if (ROW_PHONE.equals(id)) return "Phone Apps";
+        if (ROW_MOVIES.equals(id)) return "IMDb Movies";
         if (ROW_MATCHES.equals(id)) return "Football 360";
         if (ROW_YOUTUBE.equals(id)) return "YouTube";
         return "TV Apps";
@@ -212,7 +250,29 @@ final class CustomizePrefs {
     }
 
     static void setFolder(Context c, String folder) {
-        SharedPreferences.Editor e = prefs(c).edit().putString(FOLDER, folder);
+        SharedPreferences.Editor e = prefs(c).edit().putString(FOLDER, normalizeFolder(folder));
+        bump(e, c);
+        e.apply();
+    }
+
+    static String weatherPlace(Context c) {
+        String s = prefs(c).getString(WEATHER_PLACE, "");
+        return s.isEmpty() ? DEFAULT_WEATHER_PLACE : s;
+    }
+
+    static float weatherLat(Context c) {
+        return prefs(c).getFloat(WEATHER_LAT, DEFAULT_WEATHER_LAT);
+    }
+
+    static float weatherLon(Context c) {
+        return prefs(c).getFloat(WEATHER_LON, DEFAULT_WEATHER_LON);
+    }
+
+    static void setWeatherCity(Context c, String place, double lat, double lon) {
+        SharedPreferences.Editor e = prefs(c).edit()
+                .putString(WEATHER_PLACE, place == null ? "" : place)
+                .putFloat(WEATHER_LAT, (float) lat)
+                .putFloat(WEATHER_LON, (float) lon);
         bump(e, c);
         e.apply();
     }
