@@ -4269,13 +4269,14 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         rows.getChildAt(0).requestFocus();
     }
 
-    /** Long-press on a TV or phone app in the shelves: the same default launcher menu, dock place and Home removal. */
-    void onShelfLongPress(String pkg, String key, View card) {
+    /** Long-press on a TV or phone app in the shelves: the same default launcher menu, dock place, Move and Home removal. */
+    void onShelfLongPress(String pkg, String key, View card, Runnable onMove) {
         if (reordering || openPopup != null) return;
         View panel = getLayoutInflater().inflate(R.layout.popup_inputs, root, false);
         LinearLayout rows = panel.findViewById(R.id.rows);
         PopupWindow popup = glassPopup(panel, (int) (200 * density));
         addSettingsMenuRow(rows, popup, R.string.tile_add_to_dock, () -> startDockEditFor(key, false));
+        addSettingsMenuRow(rows, popup, R.string.tile_move, onMove);
         if (appLibraryEnabled) addSettingsMenuRow(rows, popup, R.string.library_remove_shortcut, () -> {
             if (LibraryApps.save(this, pkg, false)) reloadApps(false);
             else Toast.makeText(this, R.string.library_save_failed, Toast.LENGTH_LONG).show();

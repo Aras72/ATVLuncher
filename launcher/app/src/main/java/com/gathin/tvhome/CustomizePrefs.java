@@ -27,6 +27,8 @@ final class CustomizePrefs {
     private static final String ORDER = "row_order";
     private static final String VISIBLE = "row_visible2";
     private static final String YT_CHANNELS = "youtube_channels";
+    private static final String TV_ORDER = "tv_app_order";
+    private static final String PHONE_ORDER = "phone_app_order";
 
     private CustomizePrefs() {
     }
@@ -180,6 +182,26 @@ final class CustomizePrefs {
     static void setOrder(Context c, List<String> order) {
         SharedPreferences.Editor e = prefs(c).edit().putString(ORDER, join(order));
         bump(e, c);
+        e.apply();
+    }
+
+    /** Saved TV app order (component keys); empty means alphabetical. */
+    static List<String> tvAppOrder(Context c) {
+        return parse(prefs(c).getString(TV_ORDER, ""), false);
+    }
+
+    static void setTvAppOrder(Context c, List<String> order) {
+        SharedPreferences.Editor e = prefs(c).edit().putString(TV_ORDER, join(order));
+        e.apply();
+    }
+
+    /** Saved phone app order (component keys); empty means alphabetical. */
+    static List<String> phoneAppOrder(Context c) {
+        return parse(prefs(c).getString(PHONE_ORDER, ""), false);
+    }
+
+    static void setPhoneAppOrder(Context c, List<String> order) {
+        SharedPreferences.Editor e = prefs(c).edit().putString(PHONE_ORDER, join(order));
         e.apply();
     }
 

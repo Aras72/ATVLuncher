@@ -98,6 +98,11 @@ final class Shelves {
     private boolean closed;
     private boolean fetching;
     private boolean fetchingYoutube;
+    /** Move mode: the app being reordered with the arrows, and its section and list index. */
+    private boolean moving;
+    private String movingSection;
+    private int movingIndex;
+    private int movingColumns;
     private final Runnable pollMatches = new Runnable() {
         @Override
         public void run() {
@@ -181,6 +186,59 @@ final class Shelves {
         return false;
     }
 
+    // ---- move mode ------------------------------------------------------------------------------
+
+    /** Starts the launcher's Move mode on one TV or phone app; arrows then reorder it inside its section. */
+    private void startMove(String section, int index) {
+        moving = true;
+        movingSection = section;
+        movingIndex = index;
+        movingColumns = CustomizePrefs.ROW_TV.equals(section) ? TV_COLUMNS : PHONE_COLUMNS;
+        Toast.makeText(activity, R.string.reorder_hint, Toast.LENGTH_SHORT).show();
+    }
+
+    private void finishMove() {
+        moving = false;
+        movingSection = null;
+    }
+
+    private boolean isMovingCard(View v) {
+        return moving && v.getTag() != null && String.valueOf(v.getTag()).equals(movingSection + ":" + movingIndex);
+    }
+
+    /** Swaps the moving app with its neighbor in the section list and rebuilds the shelves. */
+    private void moveBy(int delta) {
+        if (!moving) return;
+        List<AppItem> apps = CustomizePrefs.ROW_TV.equals(movingSection) ? tvApps : phoneApps;
+        int to = movingIndex + delta;
+        if (to < 0 || to >= apps.size()) return;
+        Collections.swap(apps, movingIndex, to);
+        movingIndex = to;
+        saveOrder(movingSection);
+        rebuildRows();
+        focusMoved();
+    }
+
+    /** Keeps focus and the scroll on the app that just moved. */
+    private void focusMoved() {
+        final String tag = movingSection + ":" + movingIndex;
+        container.post(() -> {
+            View v = tagViews.get(tag);
+            if (v == null) return;
+            v.requestFocus();
+            scrollRowIntoView(v);
+        });
+    }
+
+    /** Saves the current section order so Move survives a restart. */
+    private void saveOrder(String section) {
+        List<AppItem> apps = CustomizePrefs.ROW_TV.equals(section) ? tvApps : phoneApps;
+        List<String> order = new ArrayList<>();
+        for (AppItem a : apps) order.add(a.component.flattenToShortString());
+        if (CustomizePrefs.ROW_TV.equals(section)) CustomizePrefs.setTvAppOrder(activity, order);
+        else CustomizePrefs.setPhoneAppOrder(activity, order);
+    }
+
     // ---- apps ---------------------------------------------------------------------------------
 
     private void buildApps() {
@@ -230,8 +288,26 @@ final class Shelves {
         };
         Collections.sort(tv, byLabel);
         Collections.sort(phone, byLabel);
+        sortBySavedOrder(tv, CustomizePrefs.tvAppOrder(activity));
+        sortBySavedOrder(phone, CustomizePrefs.phoneAppOrder(activity));
         tvApps = tv;
         phoneApps = phone;
+    }
+
+    /** Saved order first (Move mode), then the rest alphabetically. */
+    private static void sortBySavedOrder(List<AppItem> apps, List<String> order) {
+        if (order.isEmpty()) return;
+        Map<String, Integer> ranks = new HashMap<>();
+        for (int i = 0; i < order.size(); i++) ranks.put(order.get(i), i);
+        final Collator collator = Collator.getInstance();
+        Collections.sort(apps, (a, b) -> {
+            Integer ra = ranks.get(a.component.flattenToShortString());
+            Integer rb = ranks.get(b.component.flattenToShortString());
+            if (ra != null && rb != null) return Integer.compare(ra, rb);
+            if (ra != null) return -1;
+            if (rb != null) return 1;
+            return collator.compare(a.label, b.label);
+        });
     }
 
     private Drawable loadAppBanner(PackageManager pm, ResolveInfo ri) {
@@ -470,6 +546,7 @@ final class Shelves {
             rc.anchor = start == 0 ? title : rowView;
             for (int i = start; i < Math.min(start + TV_COLUMNS, tvApps.size()); i++) {
                 int within = i - start;
+                final int appIndex = i;
                 AppItem a = tvApps.get(i);
                 LinearLayout item = new LinearLayout(activity);
                 item.setOrientation(LinearLayout.VERTICAL);
@@ -506,9 +583,20 @@ final class Shelves {
                 llp.topMargin = dp(4);
                 item.addView(label, llp);
 
-                card.setOnClickListener(v -> launchApp(a));
+                card.setOnClickListener(v -> {
+                    if (moving) {
+                        finishMove();
+                        return;
+                    }
+                    launchApp(a);
+                });
                 card.setOnLongClickListener(v -> {
-                    activity.onShelfLongPress(a.pkg, a.component.flattenToShortString(), card);
+                    if (moving) {
+                        finishMove();
+                        return true;
+                    }
+                    activity.onShelfLongPress(a.pkg, a.component.flattenToShortString(), card,
+                            () -> startMove(CustomizePrefs.ROW_TV, appIndex));
                     return true;
                 });
                 wireCard(card, rc, within);
@@ -534,7 +622,7 @@ final class Shelves {
         section.setOrientation(LinearLayout.VERTICAL);
         section.setClipChildren(false);
         section.setClipToPadding(false);
-        View title = sectionTitle("برنامه‌های گوشی");
+        View title = sectionTitle("برنامه‌های موبایل");
         section.addView(title);
         int contentW = gridContentWidthPx();
         int cell = contentW / PHONE_COLUMNS;
@@ -549,6 +637,7 @@ final class Shelves {
             rc.anchor = start == 0 ? title : rowView;
             for (int i = start; i < Math.min(start + PHONE_COLUMNS, phoneApps.size()); i++) {
                 int within = i - start;
+                final int appIndex = i;
                 AppItem a = phoneApps.get(i);
                 LinearLayout item = new LinearLayout(activity);
                 item.setOrientation(LinearLayout.VERTICAL);
@@ -594,9 +683,20 @@ final class Shelves {
                 llp.topMargin = dp(3);
                 item.addView(label, llp);
 
-                box.setOnClickListener(v -> launchApp(a));
+                box.setOnClickListener(v -> {
+                    if (moving) {
+                        finishMove();
+                        return;
+                    }
+                    launchApp(a);
+                });
                 box.setOnLongClickListener(v -> {
-                    activity.onShelfLongPress(a.pkg, a.component.flattenToShortString(), box);
+                    if (moving) {
+                        finishMove();
+                        return true;
+                    }
+                    activity.onShelfLongPress(a.pkg, a.component.flattenToShortString(), box,
+                            () -> startMove(CustomizePrefs.ROW_PHONE, appIndex));
                     return true;
                 });
                 wireCard(box, rc, within);
@@ -816,6 +916,34 @@ final class Shelves {
     private void wireCard(View card, RowCards row, int index) {
         card.setOnKeyListener((v, code, event) -> {
             if (event.getAction() != KeyEvent.ACTION_DOWN) return false;
+            if (moving && isMovingCard(v)) {
+                if (code == KeyEvent.KEYCODE_DPAD_LEFT) {
+                    moveBy(-1);
+                    return true;
+                }
+                if (code == KeyEvent.KEYCODE_DPAD_RIGHT) {
+                    moveBy(1);
+                    return true;
+                }
+                if (code == KeyEvent.KEYCODE_DPAD_UP) {
+                    moveBy(-movingColumns);
+                    return true;
+                }
+                if (code == KeyEvent.KEYCODE_DPAD_DOWN) {
+                    moveBy(movingColumns);
+                    return true;
+                }
+                if (code == KeyEvent.KEYCODE_DPAD_CENTER || code == KeyEvent.KEYCODE_ENTER
+                        || code == KeyEvent.KEYCODE_NUMPAD_ENTER) {
+                    finishMove();
+                    return true;
+                }
+                if (code == KeyEvent.KEYCODE_BACK || code == KeyEvent.KEYCODE_ESCAPE) {
+                    finishMove();
+                    return true;
+                }
+                return true;
+            }
             if (code == KeyEvent.KEYCODE_DPAD_LEFT) {
                 if (index > 0) row.cards.get(index - 1).requestFocus();
                 return true;
