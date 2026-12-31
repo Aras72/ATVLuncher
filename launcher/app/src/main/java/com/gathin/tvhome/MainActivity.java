@@ -284,7 +284,8 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
     private float density;
     /** Module cards (res/values/config.xml, module_cards): discovered on resume, shown only after the owner's Show. */
     private boolean moduleCards;
-    /** config settings_key_keycodes / settings_key_panel, so the Settings button works on Home without HomeKeyService. */
+    /** config settings_key_scancodes / settings_key_keycodes / settings_key_panel, so the Settings button works on Home without HomeKeyService. */
+    private int[] settingsScancodes = new int[0];
     private int[] settingsKeycodes = new int[0];
     private boolean settingsKeyPanel;
     private boolean settingsKeyClearTask;
@@ -548,6 +549,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         if (cfg.restoreKeyServices) ServiceRepair.restore(this);
         settingsRevision = settingsRevision();
         applyViewInputsHandler(cfg.handleViewInputs);
+        settingsScancodes = cfg.settingsScancodes;
         settingsKeycodes = cfg.settingsKeycodes;
         settingsKeyPanel = cfg.settingsKeyPanel;
         settingsKeyClearTask = cfg.settingsKeyClearTask;
@@ -1564,13 +1566,17 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
     }
 
     /**
-     * A Settings button sent as a keycode (settings_key_keycodes, e.g. 83 on TCL Google TV remotes) opens the same
-     * thing HomeKeyService would. While that service runs it consumes the key first; without it (not enabled,
-     * or switched off by a force-stop) the stock launcher that used to handle the key is gone, and the button did
-     * nothing even on Home.
+     * A Settings button sent as a scancode (settings_key_scancodes, e.g. 498 KEY_BRL_DOT2 on the AIWA AI PONT IR
+     * remote) or a keycode (settings_key_keycodes, e.g. 83 on TCL Google TV remotes) opens the same thing
+     * HomeKeyService would. While that service runs it consumes the key first; without it (not enabled, or switched
+     * off by a force-stop) the stock launcher that used to handle the key is gone, and the button did nothing even
+     * on Home.
      */
     private boolean handleSettingsKey(KeyEvent event) {
         boolean settings = event.getKeyCode() == KeyEvent.KEYCODE_SETTINGS;
+        for (int code : settingsScancodes) {
+            if (event.getScanCode() == code) settings = true;
+        }
         for (int code : settingsKeycodes) {
             if (event.getKeyCode() == code) settings = true;
         }

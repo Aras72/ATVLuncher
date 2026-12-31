@@ -176,6 +176,8 @@
          the framework reports, so a number that takes nothing is no proof the press never arrived. Leave empty
          to omit. -->
     <integer-array name="settings_key_scancodes">
+        <!-- KEY_BRL_DOT2 (Linux evdev 0x1f2): the Settings button on the AIWA AI PONT IR remote. -->
+        <item>498</item>
     </integer-array>
     <!-- The same by Android keycode, for buttons whose scancode is shared. TCL Google TV remotes send their
          Settings button as keycode 83 (KEYCODE_NOTIFICATION, which the stock Google TV home turned into its quick
@@ -190,7 +192,8 @@
     </integer-array>
     <!-- What those Settings buttons open: false, the TV's Settings; true, a small glass panel at the top right
          with TV settings, Display, Network, Apps (re-enable an app) and Launcher settings, over whatever is on screen.
-         Both keys can also be set from a theme's config.json ("settings_key_keycodes": [83]). -->
+         Both keys can also be set from a theme's config.json ("settings_key_scancodes": [498],
+         "settings_key_keycodes": [83]). -->
     <bool name="settings_key_panel">false</bool>
     <!-- true: the on-screen Settings button on Home opens the same quick settings panel too, instead of the TV's
          Settings (hold OK on it still opens the launcher menu). Off by default; independent of settings_key_panel,
