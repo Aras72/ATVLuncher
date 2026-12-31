@@ -3725,8 +3725,9 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
 
     /**
      * Hold OK on the Wi-Fi pill while it carries the VPN badge (or on the VPN pill): a one-row menu, "Turn VPN off".
-     * Android does not let one app disconnect another app's VpnService, so that row opens the system's VPN screen
-     * (where the active VPN has its Disconnect) or, where no settings screen handles it, the configured VPN app.
+     * Android does not let one app disconnect another app's VpnService, so that row opens the VPN app itself
+     * (the configured vpn_app, else the installed VPN app it finds) where the switch is; the system VPN
+     * settings only when no VPN app can be opened.
      */
     private void showVpnMenu() {
         View anchor = vpnPill && btnVpn.getVisibility() == View.VISIBLE ? btnVpn : btnWifi;
@@ -3740,19 +3741,61 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         rows.getChildAt(0).requestFocus();
     }
 
-    /** Opens where the VPN is switched off: Android's VPN settings, else the configured VPN app, else the fallback. */
+    /** Opens where the VPN is switched off: the VPN app itself first, else Android's VPN settings, else the fallback. */
     private void openVpnOff() {
+        Intent app = vpnOffAppIntent();
         Intent settings = new Intent(Settings.ACTION_VPN_SETTINGS);
         ResolveInfo resolved = getPackageManager().resolveActivity(settings, PackageManager.MATCH_DEFAULT_ONLY);
         // Fire OS answers standard actions with a compliance stub that opens nothing (see SystemSettings).
         boolean handled = resolved != null && resolved.activityInfo != null
                 && !resolved.activityInfo.name.contains("CTSDummy");
-        Intent app = vpnAppIntent();
         switch (VpnOff.target(handled, app != null)) {
-            case VpnOff.SETTINGS: open(settings); break;
             case VpnOff.APP: open(app); break;
+            case VpnOff.SETTINGS: open(settings); break;
             default: open(systemIntent(Settings.ACTION_VPN_SETTINGS)); break;
         }
+    }
+
+    /**
+     * The VPN app to open for "Turn VPN off": the configured vpn_app when it is installed, else any installed
+     * launchable VPN app found on the device. Android's VpnService query finds such apps by what they are
+     * (services declaring android.net.VpnService), forks and unknown package names included; the well-known
+     * VPN packages are checked as well. Null when no VPN app can be opened (only then the settings screen is used).
+     */
+    private Intent vpnOffAppIntent() {
+        Intent configured = vpnAppIntent();
+        if (configured != null) return configured;
+        PackageManager pm = getPackageManager();
+        List<String> found = new ArrayList<>();
+        Set<String> seen = new HashSet<>();
+        seen.add(getPackageName());
+        try {
+            for (ResolveInfo ri : pm.queryIntentServices(new Intent("android.net.VpnService"), 0)) {
+                if (ri.serviceInfo == null || ri.serviceInfo.packageName == null) continue;
+                String pkg = ri.serviceInfo.packageName;
+                if (seen.add(pkg) && launchIntentFor(pm, pkg) != null) found.add(pkg);
+            }
+        } catch (Exception ignored) {
+            // A vendor PackageManager that throws on service queries: the well-known packages below still get a turn.
+        }
+        for (String pkg : VpnOff.knownVpnPackages()) {
+            if (seen.add(pkg) && launchIntentFor(pm, pkg) != null) found.add(pkg);
+        }
+        String pick = VpnOff.choose(found, pkg -> {
+            try {
+                ApplicationInfo ai = pm.getApplicationInfo(pkg, 0);
+                return (ai.flags & ApplicationInfo.FLAG_SYSTEM) != 0;
+            } catch (Exception e) {
+                return true;
+            }
+        });
+        return pick == null ? null : launchIntentFor(pm, pick);
+    }
+
+    /** The leanback launch intent of pkg, else its plain launch intent, else null when it cannot be launched. */
+    private static Intent launchIntentFor(PackageManager pm, String pkg) {
+        Intent i = pm.getLeanbackLaunchIntentForPackage(pkg);
+        return i != null ? i : pm.getLaunchIntentForPackage(pkg);
     }
 
     /** vpn_pill: the pill outlined in green with a lock while a VPN is up, outlined in red "VPN off" while it is not;

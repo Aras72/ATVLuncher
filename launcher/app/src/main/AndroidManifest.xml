@@ -65,6 +65,11 @@
             <action android:name="android.intent.action.MAIN" />
             <category android:name="com.gathin.tvhome.category.DOCK_CARD" />
         </intent>
+        <!-- "Turn VPN off" opens the installed VPN app itself: the VpnService intent lets queryIntentServices see
+             the apps that implement it, whatever their package name. -->
+        <intent>
+            <action android:name="android.net.VpnService" />
+        </intent>
         <!-- stock_home_redirect: HomeKeyService looks up the stock launcher's HOME activity. -->
         <intent>
             <action android:name="android.intent.action.MAIN" />

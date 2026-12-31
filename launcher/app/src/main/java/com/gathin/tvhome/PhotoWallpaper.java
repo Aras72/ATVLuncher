@@ -2,7 +2,6 @@ package com.gathin.tvhome;
 
 import android.app.Activity;
 import android.graphics.Bitmap;
-import android.net.Uri;
 import android.os.Handler;
 import android.os.Looper;
 import android.util.Log;
@@ -27,12 +26,13 @@ final class PhotoWallpaper {
     private final Runnable next = this::loadNext;
     private final long intervalMs;
     private final float photoAlpha;
-    private List<Uri> uris = new ArrayList<>();
+    private List<PhotoLibrary.Photo> photos = new ArrayList<>();
     private int showIndex;
     private boolean active;
     private boolean closed;
     private boolean loading;
     private boolean refreshing;
+    private boolean warnedEmpty;
     /** The folder changed while a photo was loading: take the new list as soon as that load returns. */
     private boolean reloadPending;
 
@@ -41,17 +41,14 @@ final class PhotoWallpaper {
         this.root = root;
         intervalMs = CustomizePrefs.intervalSec(activity) * 1000L;
         photoAlpha = Math.max(0.25f, 1f - CustomizePrefs.dimPercent(activity) / 100f);
-        uris = queryUris();
-        if (uris.isEmpty()) {
-            logEmpty();
-            return;
-        }
-        ensureViews();
+        // The folder is read off the UI thread (start()/refresh()): scanning a folder with hundreds of
+        // photos, which MediaStore never indexed, must not hold up the cold start of Home.
     }
 
-    private List<Uri> queryUris() {
+    private List<PhotoLibrary.Photo> queryPhotos() {
         return CustomizePrefs.wallpaperOn(activity)
-                ? PhotoLibrary.images(activity, CustomizePrefs.folder(activity)) : new ArrayList<>();
+                ? PhotoLibrary.photos(activity, CustomizePrefs.folder(activity))
+                : new ArrayList<>();
     }
 
     /** Says in logcat why the photo wallpaper has nothing to show: without it the Home screen just stays plain. */
@@ -80,12 +77,16 @@ final class PhotoWallpaper {
     }
 
     boolean hasPhotos() {
-        return !uris.isEmpty();
+        return !photos.isEmpty();
     }
 
     void start() {
-        if (closed || uris.isEmpty() || active) return;
+        if (closed || active) return;
         active = true;
+        if (photos.isEmpty()) {
+            refresh();
+            return;
+        }
         handler.post(next);
     }
 
@@ -101,31 +102,39 @@ final class PhotoWallpaper {
     }
 
     /**
-     * Re-reads the folder off the UI thread. Newly indexed photos (copied to the folder after the wallpaper was
-     * built, or the first photo after the permission was granted) are picked up without restarting the launcher.
+     * Re-reads the folder off the UI thread. Photos copied to the folder after the wallpaper was built
+     * (whether the media scanner indexed them or not) are picked up without restarting the launcher.
      */
     void refresh() {
         if (closed || refreshing) return;
         refreshing = true;
         decoder.execute(() -> {
-            final List<Uri> now = queryUris();
+            final List<PhotoLibrary.Photo> now = queryPhotos();
             handler.post(() -> {
                 refreshing = false;
                 if (closed || activity.isDestroyed()) return;
-                applyUris(now);
+                applyPhotos(now);
             });
         });
     }
 
-    private void applyUris(List<Uri> now) {
-        if (now.equals(uris)) return;
-        uris = now;
-        if (uris.isEmpty()) {
+    private void applyPhotos(List<PhotoLibrary.Photo> now) {
+        if (now.equals(photos)) {
+            if (now.isEmpty() && !warnedEmpty) {
+                warnedEmpty = true;
+                logEmpty();
+            }
+            return;
+        }
+        photos = now;
+        handler.removeCallbacks(next);
+        if (photos.isEmpty()) {
+            warnedEmpty = true;
             logEmpty();
             return;
         }
+        warnedEmpty = false;
         ensureViews();
-        handler.removeCallbacks(next);
         if (!active) return;
         if (loading) {
             reloadPending = true;
@@ -135,27 +144,19 @@ final class PhotoWallpaper {
     }
 
     private void loadNext() {
-        if (!active || closed || loading || uris.isEmpty()) return;
+        if (!active || closed || loading || photos.isEmpty()) return;
         loading = true;
         final int slot = showIndex;
-        // Hold the list this load walks, so a refresh that replaces the folder mid-load cannot shift its indexes.
-        final List<Uri> list = uris;
-        final int count = list.size();
+        final String folder = CustomizePrefs.folder(activity);
+        // Hold the list this load walks, so a refresh that replaces the folder mid-load cannot shift it.
+        final List<PhotoLibrary.Photo> list = photos;
         decoder.execute(() -> {
-            // Walk forward from the last committed photo, skipping unreadable files. The index is only
-            // committed when the bitmap is actually shown, so pausing mid-load never skips a photo.
-            int cursor = PhotoLibrary.currentPhotoIndex(activity);
-            Bitmap bmp = null;
-            int shown = -1;
-            for (int tries = 0; tries < count && bmp == null; tries++) {
-                int i = PhotoLibrary.advanceIndex(cursor, count);
-                if (i < 0) break;
-                cursor = i;
-                bmp = PhotoLibrary.decode(activity, list.get(i), 1280, 720);
-                if (bmp != null) shown = i;
-            }
-            final Bitmap result = bmp;
-            final int resultIndex = shown;
+            // Walk the shared shuffled deck: every photo of the folder appears once per cycle, and the
+            // deck is only committed once the bitmap is actually shown, so pausing mid-load never
+            // skips a photo. Unreadable photos are dropped from this cycle without being committed.
+            final PhotoLibrary.Pick pick = PhotoLibrary.nextPhoto(activity, folder, list);
+            final Bitmap result = pick == null ? null : pick.bitmap;
+            final String key = pick == null ? null : pick.key;
             handler.post(() -> {
                 loading = false;
                 if (closed || !active) {
@@ -163,8 +164,9 @@ final class PhotoWallpaper {
                     reloadPending = false;
                     return;
                 }
-                if (result != null && views[slot] != null) {
-                    PhotoLibrary.setPhotoIndex(activity, resultIndex);
+                if (result != null && photos.isEmpty()) result.recycle();
+                else if (result != null && views[slot] != null) {
+                    PhotoLibrary.commitPhoto(activity, key);
                     show(result, slot);
                 }
                 handler.removeCallbacks(next);

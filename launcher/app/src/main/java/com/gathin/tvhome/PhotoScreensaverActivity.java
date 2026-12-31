@@ -3,7 +3,6 @@ package com.gathin.tvhome;
 import android.app.Activity;
 import android.graphics.Bitmap;
 import android.graphics.Color;
-import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -23,6 +22,7 @@ import android.widget.TextView;
 
 import java.time.LocalDate;
 import java.time.LocalTime;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -40,13 +40,14 @@ public class PhotoScreensaverActivity extends Activity {
             handler.postDelayed(this, 1000);
         }
     };
-    private List<Uri> uris;
+    private List<PhotoLibrary.Photo> photos = new ArrayList<>();
     private TextView clock, dateText, poemText;
     private String dayKey = "";
     private int showIndex;
     private long intervalMs = 30000;
     private boolean active;
     private boolean loading;
+    private boolean photosLoading;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -119,7 +120,9 @@ public class PhotoScreensaverActivity extends Activity {
 
         root.setOnClickListener(v -> finish());
         setContentView(root);
-        uris = PhotoLibrary.images(this, CustomizePrefs.folder(this));
+        // The folder is read in onResume off the UI thread (loadPhotos): MediaStore plus the folder
+        // scan, so photos the media scanner never indexed are shown here too and the screensaver
+        // opens without walking the folder on the main thread.
         intervalMs = CustomizePrefs.intervalSec(this) * 1000L;
         updateClock();
     }
@@ -129,7 +132,8 @@ public class PhotoScreensaverActivity extends Activity {
         super.onResume();
         active = true;
         handler.post(tick);
-        if (uris != null && !uris.isEmpty()) handler.post(next);
+        if (photos.isEmpty()) loadPhotos();
+        else handler.post(next);
     }
 
     @Override
@@ -183,26 +187,34 @@ public class PhotoScreensaverActivity extends Activity {
         poemText.setText(sb);
     }
 
+    private void loadPhotos() {
+        if (photosLoading) return;
+        photosLoading = true;
+        final String folder = CustomizePrefs.folder(this);
+        decoder.execute(() -> {
+            final List<PhotoLibrary.Photo> now = PhotoLibrary.photos(this, folder);
+            handler.post(() -> {
+                photosLoading = false;
+                if (isFinishing() || isDestroyed()) return;
+                photos = now;
+                if (active && !photos.isEmpty()) handler.post(next);
+            });
+        });
+    }
+
     private void loadNext() {
-        if (!active || loading || uris == null || uris.isEmpty()) return;
+        if (!active || loading || photos.isEmpty()) return;
         loading = true;
         final int slot = showIndex;
-        final int count = uris.size();
+        final String folder = CustomizePrefs.folder(this);
+        final List<PhotoLibrary.Photo> list = photos;
         decoder.execute(() -> {
-            // Same committed rotation index as Home's wallpaper; skip unreadable files and only commit
-            // once the photo is shown, so leaving the screensaver mid-load does not lose a photo.
-            int cursor = PhotoLibrary.currentPhotoIndex(this);
-            Bitmap bmp = null;
-            int shown = -1;
-            for (int tries = 0; tries < count && bmp == null; tries++) {
-                int i = PhotoLibrary.advanceIndex(cursor, count);
-                if (i < 0) break;
-                cursor = i;
-                bmp = PhotoLibrary.decode(this, uris.get(i), 1280, 720);
-                if (bmp != null) shown = i;
-            }
-            final Bitmap result = bmp;
-            final int resultIndex = shown;
+            // Same shared shuffled deck as Home's wallpaper: every photo in the folder appears once
+            // per cycle across both, and the deck is only committed once the photo is on screen.
+            // Unreadable files are dropped from this cycle without being committed.
+            final PhotoLibrary.Pick pick = PhotoLibrary.nextPhoto(this, folder, list);
+            final Bitmap result = pick == null ? null : pick.bitmap;
+            final String key = pick == null ? null : pick.key;
             handler.post(() -> {
                 loading = false;
                 if (!active) {
@@ -210,7 +222,7 @@ public class PhotoScreensaverActivity extends Activity {
                     return;
                 }
                 if (result != null && views[slot] != null) {
-                    PhotoLibrary.setPhotoIndex(this, resultIndex);
+                    PhotoLibrary.commitPhoto(this, key);
                     ImageView v = views[slot];
                     ImageView old = views[1 - slot];
                     PhotoLibrary.applyPhotoScale(v, result);

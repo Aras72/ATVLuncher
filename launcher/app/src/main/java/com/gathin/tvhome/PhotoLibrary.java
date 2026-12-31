@@ -19,11 +19,16 @@ import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
+import java.util.Random;
+import java.util.TreeMap;
 import java.util.TreeSet;
 
-/** Photos in shared storage through MediaStore: folder list, image URIs, sampled bitmap decoding. */
+/** Photos in shared storage: MediaStore merged with the folder itself, shuffled rotation deck, sampled bitmaps. */
 final class PhotoLibrary {
 
     private PhotoLibrary() {
@@ -67,35 +72,143 @@ final class PhotoLibrary {
         return out;
     }
 
-    /** Image URIs in the folder (subfolders included), ordered by file name. */
+    /** One photo of the folder: a stable deck key (normalized path) and the URI it is read from. */
+    static final class Photo {
+        final String key;
+        final Uri uri;
+
+        Photo(String key, Uri uri) {
+            this.key = key;
+            this.uri = uri;
+        }
+
+        @Override
+        public boolean equals(Object o) {
+            if (this == o) return true;
+            if (!(o instanceof Photo)) return false;
+            Photo p = (Photo) o;
+            return key.equals(p.key) && (uri == null ? p.uri == null : uri.equals(p.uri));
+        }
+
+        @Override
+        public int hashCode() {
+            return 31 * key.hashCode() + (uri == null ? 0 : uri.hashCode());
+        }
+    }
+
+    /** Image URIs in the folder (subfolders included), ordered by their stable key. */
     static List<Uri> images(Context c, String folder) {
-        List<Uri> out = new ArrayList<>();
+        List<Photo> list = photos(c, folder);
+        List<Uri> out = new ArrayList<>(list.size());
+        for (Photo p : list) out.add(p.uri);
+        return out;
+    }
+
+    /**
+     * Photos of the folder (subfolders included) as (stable key, URI) pairs sorted by key.
+     *
+     * <p>MediaStore only lists files the media scanner already indexed, and on Android TV that is often
+     * just a small part of the copied photos. Walking the folder on shared storage finds the rest, so
+     * both sources are merged and deduplicated by normalized path: an indexed photo is listed once
+     * (its MediaStore URI) and an unindexed photo is never hidden.
+     */
+    static List<Photo> photos(Context c, String folder) {
+        List<Photo> out = new ArrayList<>();
         if (!hasPermission(c)) return out;
-        String col = Build.VERSION.SDK_INT >= 29 ? MediaStore.Images.Media.RELATIVE_PATH : null;
         String dir = CustomizePrefs.normalizeFolder(folder);
-        if (col != null) {
+        String dirKey = photoKey(dir);
+        Map<String, Uri> indexed = new LinkedHashMap<>();
+        if (Build.VERSION.SDK_INT >= 29) {
+            String col = MediaStore.Images.Media.RELATIVE_PATH;
             try (Cursor cur = c.getContentResolver().query(MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
-                    new String[]{MediaStore.Images.Media._ID, col}, null, null,
-                    MediaStore.Images.Media.DISPLAY_NAME + " COLLATE NOCASE ASC")) {
+                    new String[]{MediaStore.Images.Media._ID, col, MediaStore.Images.Media.DISPLAY_NAME},
+                    null, null, null)) {
                 if (cur != null) {
                     while (cur.moveToNext()) {
                         String path = cur.getString(1);
-                        if (path == null) continue;
-                        String norm = path.endsWith("/") ? path : path + "/";
-                        if (norm.startsWith(dir)) {
-                            out.add(ContentUris.withAppendedId(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, cur.getLong(0)));
-                        }
+                        String name = cur.getString(2);
+                        if (path == null || name == null || name.isEmpty()) continue;
+                        String rel = photoKey(path.endsWith("/") ? path : path + "/");
+                        if (!rel.startsWith(dirKey)) continue;
+                        String key = photoKey(rel + name);
+                        if (key.isEmpty()) continue;
+                        indexed.put(key, ContentUris.withAppendedId(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, cur.getLong(0)));
                     }
                 }
             } catch (Exception ignored) {
-                // Empty list on any provider error; the folder scan below still gets a turn.
+                // Provider error: the folder scan below still gets the photos it can see.
             }
         }
-        // MediaStore only lists photos the media scanner already indexed (and has no RELATIVE_PATH before
-        // Android 10): fall back to the folder itself on shared storage, so any folder picked for the
-        // wallpaper works, even photos copied over from a file manager that never ran a media scan.
-        if (out.isEmpty()) out = localImages(dir);
+        Map<String, Uri> local = new LinkedHashMap<>();
+        File dirFile = new File(storageRoot(), dir);
+        if (dirFile.isDirectory()) {
+            List<File> files = new ArrayList<>();
+            scanImages(dirFile, 0, files);
+            for (File f : files) {
+                String key = localKey(f);
+                if (!key.isEmpty()) local.put(key, Uri.fromFile(f));
+            }
+        }
+        for (Map.Entry<String, Uri> e : mergePhotos(indexed, local).entrySet()) {
+            out.add(new Photo(e.getKey(), e.getValue()));
+        }
         return out;
+    }
+
+    /**
+     * Merges MediaStore's entries and the folder scan's entries into one map ordered by key: an
+     * indexed photo keeps its MediaStore entry, an unindexed photo is added from the folder scan,
+     * and the same file (same normalized path) is never listed twice.
+     */
+    static <T> TreeMap<String, T> mergePhotos(Map<String, T> indexed, Map<String, T> local) {
+        TreeMap<String, T> merged = new TreeMap<>();
+        if (indexed != null) {
+            for (Map.Entry<String, T> e : indexed.entrySet()) {
+                String k = photoKey(e.getKey());
+                if (!k.isEmpty() && e.getValue() != null) merged.put(k, e.getValue());
+            }
+        }
+        if (local != null) {
+            for (Map.Entry<String, T> e : local.entrySet()) {
+                String k = photoKey(e.getKey());
+                if (k.isEmpty() || e.getValue() == null || merged.containsKey(k)) continue;
+                merged.put(k, e.getValue());
+            }
+        }
+        return merged;
+    }
+
+    private static final String[] STORAGE_PREFIXES = {
+            "storage/emulated/0/", "storage/self/primary/", "sdcard/", "mnt/sdcard/"
+    };
+
+    /**
+     * Normalized key of a photo path: lower case, forward slashes, no leading slash or shared-storage
+     * prefix. A MediaStore "Pictures/Walls/IMG.jpg" and a file path "/storage/emulated/0/Pictures/Walls/IMG.jpg"
+     * (or "file:///sdcard/...") give the same key, which is also what the rotation deck stores.
+     */
+    static String photoKey(String path) {
+        if (path == null) return "";
+        String s = path.trim().replace('\\', '/').toLowerCase(Locale.ROOT);
+        if (s.startsWith("file:")) s = s.substring(5);
+        while (s.contains("//")) s = s.replace("//", "/");
+        while (s.startsWith("/")) s = s.substring(1);
+        for (String prefix : STORAGE_PREFIXES) {
+            if (s.startsWith(prefix)) {
+                s = s.substring(prefix.length());
+                break;
+            }
+        }
+        return s;
+    }
+
+    /** Key of a file found by the folder scan: its path relative to shared storage, normalized. */
+    static String localKey(File file) {
+        if (file == null) return "";
+        String abs = file.getAbsolutePath();
+        String root = storageRoot().getAbsolutePath();
+        if (abs.startsWith(root)) abs = abs.substring(root.length());
+        return photoKey(abs);
     }
 
     private static final String[] IMAGE_EXTENSIONS = {
@@ -161,36 +274,85 @@ final class PhotoLibrary {
         }
     }
 
-    private static List<Uri> localImages(String relativeFolder) {
-        List<Uri> out = new ArrayList<>();
-        File dir = new File(storageRoot(), relativeFolder);
-        if (!dir.isDirectory()) return out;
-        List<File> files = new ArrayList<>();
-        scanImages(dir, 0, files);
-        for (File f : files) out.add(Uri.fromFile(f));
-        return out;
+    private static final String ROTATION_PREFS = "photo_rotation";
+    private static final String ROTATION_DECK = "deck";
+    /** The index of v3.14's sequential rotation, cleared on the first deck save. */
+    private static final String ROTATION_LEGACY_INDEX = "index";
+
+    /** One shared deck per process; loaded from SharedPreferences on first use (off the UI thread). */
+    private static PhotoDeck deckCache;
+
+    private static PhotoDeck deck(Context c) {
+        if (deckCache == null) {
+            String json = c.getSharedPreferences(ROTATION_PREFS, Context.MODE_PRIVATE)
+                    .getString(ROTATION_DECK, null);
+            deckCache = PhotoDeck.parse(json, new Random());
+        }
+        return deckCache;
     }
 
-    private static final String ROTATION_PREFS = "photo_rotation";
-    private static final String ROTATION_INDEX = "index";
+    private static void saveDeck(Context c) {
+        if (deckCache == null) return;
+        c.getSharedPreferences(ROTATION_PREFS, Context.MODE_PRIVATE).edit()
+                .putString(ROTATION_DECK, deckCache.serialize())
+                .remove(ROTATION_LEGACY_INDEX)
+                .apply();
+    }
+
+    /** A photo decoded and ready to show, with the deck key to commit once it is on screen. */
+    static final class Pick {
+        final String key;
+        final Bitmap bitmap;
+
+        Pick(String key, Bitmap bitmap) {
+            this.key = key;
+            this.bitmap = bitmap;
+        }
+    }
 
     /**
-     * Shared rotation between the Home wallpaper and the screensaver: the last shown photo index is
-     * persisted, so every photo is reached before any repeats and restarts do not jump back to the first.
+     * Walks the shared shuffled deck and decodes the next readable photo. Call off the UI thread.
+     *
+     * <p>The deck is reconciled with the folder's current photos first, so photos added or removed
+     * since the last pick neither reset the cycle nor bring back photos already shown. Each photo is
+     * tried once per cycle: unreadable files are dropped from this cycle without being committed,
+     * and the returned photo stays uncommitted until the caller has put it on screen
+     * ({@link #commitPhoto(Context, String)}), so pausing mid-load never loses a photo.
      */
-    static synchronized int currentPhotoIndex(Context c) {
-        return c.getSharedPreferences(ROTATION_PREFS, Context.MODE_PRIVATE).getInt(ROTATION_INDEX, -1);
+    static Pick nextPhoto(Context c, String folder, List<Photo> photos) {
+        if (photos == null || photos.isEmpty()) return null;
+        List<String> keys = new ArrayList<>(photos.size());
+        Map<String, Uri> byKey = new HashMap<>();
+        for (Photo p : photos) {
+            keys.add(p.key);
+            byKey.put(p.key, p.uri);
+        }
+        synchronized (PhotoLibrary.class) {
+            if (deck(c).sync(folder, keys)) saveDeck(c);
+        }
+        int count = keys.size();
+        for (int tries = 0; tries < count; tries++) {
+            String key;
+            synchronized (PhotoLibrary.class) {
+                key = deck(c).nextCandidate();
+            }
+            if (key == null) break;
+            Uri uri = byKey.get(key);
+            Bitmap bmp = uri == null ? null : decode(c, uri, 1280, 720);
+            if (bmp != null) return new Pick(key, bmp);
+            synchronized (PhotoLibrary.class) {
+                deck(c).markTried(false);
+                saveDeck(c);
+            }
+        }
+        return null;
     }
 
-    static synchronized void setPhotoIndex(Context c, int index) {
-        c.getSharedPreferences(ROTATION_PREFS, Context.MODE_PRIVATE)
-                .edit().putInt(ROTATION_INDEX, index).apply();
-    }
-
-    /** Sequential next index with wrap-around; package-visible for a unit test. */
-    static int advanceIndex(int previous, int size) {
-        if (size <= 0) return -1;
-        return Math.floorMod(previous + 1, size);
+    /** Commits the photo shown on screen: it won't be picked again until the whole folder has been shown. */
+    static synchronized void commitPhoto(Context c, String key) {
+        if (key == null) return;
+        deck(c).commitShown(key);
+        saveDeck(c);
     }
 
     /** True when the bitmap has the screen's aspect ratio and should be shown without cropping. */
