@@ -466,6 +466,19 @@ final class Config {
         return primary.isDirectory() ? primary : fallback.get();
     }
 
+    /**
+     * Only the locale tag (config.xml {@code locale}, overlaid by config.json): what LauncherLocale.wrap needs
+     * before an activity exists, without reading the whole config a second time at every start.
+     */
+    static String locale(Context ctx) {
+        String tag = ctx.getResources().getString(R.string.locale).trim();
+        File dir = dir(ctx);
+        File file = dir != null ? new File(dir, FILE_NAME) : null;
+        boolean mounted = Environment.MEDIA_MOUNTED.equals(Environment.getExternalStorageState());
+        JSONObject json = readOverlay(ctx, file, mounted);
+        return json != null ? string(json, "locale", tag).trim() : tag;
+    }
+
     static Config load(Context ctx) {
         Resources res = ctx.getResources();
         List<String> dock = new ArrayList<>(Arrays.asList(res.getStringArray(R.array.dock_apps)));
@@ -842,6 +855,10 @@ final class Config {
         }
     }
 
+    /** Overlay parsed for the last readOverlay() call of this process, keyed by the file's stamp. */
+    private static String overlayKey;
+    private static JSONObject overlayJson;
+
     /** Reads and parses the overlay; any problem means "no overlay", never a crash on the home screen. */
     /**
      * The overlay, or before external storage is mounted, the copy kept from the last time it was read. Home can
@@ -850,18 +867,36 @@ final class Config {
      */
     private static JSONObject readOverlay(Context ctx, File file, boolean mounted) {
         File copy = new File(ctx.getFilesDir(), FILE_NAME);
-        if (!mounted) return read(copy);
-        JSONObject json = read(file);
-        if (json == null) {
-            copy.delete();
-        } else {
-            try (FileOutputStream out = new FileOutputStream(copy)) {
-                out.write(json.toString().getBytes(StandardCharsets.UTF_8));
-            } catch (IOException e) {
-                Log.w(TAG, "could not keep a copy of " + file + ": " + e.getMessage());
+        String key = mounted ? "ext:" + fileStamp(file) : "copy:" + fileStamp(copy);
+        if (key.equals(overlayKey)) return overlayJson;
+        JSONObject json = mounted ? read(file) : read(copy);
+        if (mounted) {
+            if (json == null) copy.delete();
+            else writeCopy(copy, json.toString());
+        }
+        overlayKey = key;
+        overlayJson = json;
+        return json;
+    }
+
+    /** Keeps the overlay copy in sync, writing only when its bytes actually differ (no disk write on every start). */
+    private static void writeCopy(File copy, String text) {
+        byte[] bytes = text.getBytes(StandardCharsets.UTF_8);
+        if (copy.isFile() && copy.length() == bytes.length) {
+            try (InputStream in = new FileInputStream(copy)) {
+                byte[] old = new byte[bytes.length];
+                int n = 0, r;
+                while (n < old.length && (r = in.read(old, n, old.length - n)) > 0) n += r;
+                if (n == old.length && java.util.Arrays.equals(old, bytes)) return;
+            } catch (IOException ignored) {
+                // unreadable copy: rewrite it below
             }
         }
-        return json;
+        try (FileOutputStream out = new FileOutputStream(copy)) {
+            out.write(bytes);
+        } catch (IOException e) {
+            Log.w(TAG, "could not keep a copy of " + copy + ": " + e.getMessage());
+        }
     }
 
     private static JSONObject read(File file) {

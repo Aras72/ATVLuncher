@@ -116,6 +116,8 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
     private String poemDay = "";
     private View btnCustomize;
     private long customizeRevision;
+    /** Photo permission Home was built with: if it changes while Home is in the background, rebuild to load photos. */
+    private boolean photoPermission;
     /** config.xml dock_only: the tile adapter holds just the dock. */
     private boolean dockOnly;
     /** Sent by QuickSettingsActivity: open Launcher settings from here so Home rebuilds when they close. */
@@ -210,8 +212,8 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
     private TextView btnWifi;
     /** The network pill's icon as last set, so a refresh that changes nothing does not lay the top bar out again. */
     private int wifiIcon;
-    /** The pills have been filled in once; later resumes refresh them after the first frame. */
-    private boolean pillsShown;
+    /** The first resume of this Home: its tiles are built from scratch anyway, and the pill/package checks wait for the next one. */
+    private boolean firstResumeDone;
     private TextView shamsiDate;
     /** lunar_date: the lunisolar date under the date line, and the time zone it is computed for. */
     private TextView lunarDate;
@@ -565,6 +567,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         idleClockMs = cfg.homeIdleClockMinutes * MINUTE_MS;
         if (CustomizePrefs.saverOn(this)) idleClockMs = CustomizePrefs.saverMinutes(this) * MINUTE_MS;
         customizeRevision = CustomizePrefs.revision(this);
+        photoPermission = PhotoLibrary.hasPermission(this);
         backOpensClock = cfg.backOpensClock;
         bootToLiveTv = cfg.bootToLiveTv;
         bootInputId = LaunchActions.inputId(cfg.launchActions.get(cfg.liveTvPackage));
@@ -780,7 +783,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         Order savedOrder = Order.load(Order.file(this));
         adapter.setSavedOrder(Order.ranks(savedOrder, dockApps), Order.docked(savedOrder, dockApps));
         grid.setAdapter(adapter);
-        homeShelves = new Shelves(this, findViewById(R.id.shelvesContent));
+        homeShelves = new Shelves(this, findViewById(R.id.shelvesContent), cfg.hiddenApps);
 
         // tvOS layout: push the dock row towards the bottom of the screen, leaving room for
         // rows_below_dock grid rows under it; the rest of the grid stays below until you press Down.
@@ -1220,10 +1223,20 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
             recreate();
             return;
         }
+        // The photo permission was granted (or taken away) in Customize or the system settings: PhotoWallpaper
+        // could not see any photo until now, so build Home again instead of waiting for a launcher restart.
+        if (photoPermission != PhotoLibrary.hasPermission(this)) {
+            recreate();
+            return;
+        }
         restartIdleClock();
         promptsPaused = false;
         if (grid.getAdapter() == null) grid.setAdapter(adapter);   // dropped by onTrimMemory
-        switch (tileRefresh.onResume(packagesChangedSinceRebuild())) {
+        // On the first resume the tiles are stale anyway (TileRefresh starts stale), so the PackageManager query
+        // packagesChangedSinceRebuild() can wait for the next resume: the first frame is not held up by it.
+        final boolean firstResume = !firstResumeDone;
+        firstResumeDone = true;
+        switch (tileRefresh.onResume(firstResume ? false : packagesChangedSinceRebuild())) {
             case REBUILD:
                 tilesReady = false;
                 reloadApps(true);
@@ -1245,22 +1258,17 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         // The network and Inputs pills keep their state while Home is in the background, and callbacks update them
         // when the network or the inputs change, so this refresh only catches anything missed. Its binder calls
         // (about 7 ms on a TCL C755, most of it WifiManager.getConnectionInfo) would hold up the first frame back
-        // on Home, so after the first resume it runs once that frame is drawn.
-        if (pillsShown) {
-            refreshPillsAfterNextDraw();
-        } else {
-            updateWifiLabel();
-            updateInputsButton();
-            pillsShown = true;
-        }
+        // on Home, so on every resume (the first one too) it runs once that frame is drawn.
+        refreshPillsAfterNextDraw();
         if (showStats) startStats();
         if (showWeather) startWeather();
         if (gameDay != null) gameDay.start();
         sky.update();
         wallpaperPlayer.start();
         photoWallpaper.start();
+        photoWallpaper.refresh();   // newly indexed photos in the folder are picked up without a restart
         if (homeShelves != null) {
-            if (!homeShelves.isLoaded()) homeShelves.reloadApps();
+            if (!homeShelves.isLoaded() && !homeShelves.isLoading()) homeShelves.reloadApps();
             homeShelves.start();
         }
         handler.postDelayed(minuteTick, MINUTE_MS);

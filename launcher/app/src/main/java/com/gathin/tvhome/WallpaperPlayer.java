@@ -5,6 +5,8 @@ import android.content.SharedPreferences;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
+import android.os.Handler;
+import android.os.Looper;
 import android.text.TextUtils;
 import android.util.DisplayMetrics;
 import android.util.Log;
@@ -39,6 +41,7 @@ final class WallpaperPlayer {
     private final String order;
     private final SharedPreferences preferences;
     private final ExecutorService decoder = Executors.newSingleThreadExecutor();
+    private final Handler main = new Handler(Looper.getMainLooper());
     private final Random random = new Random();
     private final int width;
     /** config wallpaper_true_color: ARGB_8888 instead of RGB_565. */
@@ -101,33 +104,44 @@ final class WallpaperPlayer {
     }
 
     /**
-     * The picture Home opens with is decoded right here, on the main thread, as the single wallpaper always was:
-     * Home's first frame already has it instead of drawing the plain colour and the picture popping in later.
-     * Only the later changes of a rotation decode in the background.
+     * The first picture is decoded off the UI thread so Home's first frame is not held up by a full-screen
+     * decode. The plain background colour shows for the moment the decode takes; the later rotations are decoded
+     * in the background in the same way.
      */
     private void showFirst() {
         String previous = preferences.getString("image", "");
-        List<File> playable = playable();
+        List<File> playable = new ArrayList<>(playable());
         File first = WallpaperRotation.find(playable, previous);
         if (first == null) first = WallpaperRotation.pick(playable, previous, order, random);
-        while (first != null) {
-            Bitmap bitmap = decode(first);
-            if (bitmap != null) {
+        if (first == null) return;
+        final File target = first;
+        loading = true;
+        decoder.execute(() -> {
+            final Bitmap bitmap = decode(target);
+            main.post(() -> {
+                loading = false;
+                if (closed) {
+                    if (bitmap != null) bitmap.recycle();
+                    return;
+                }
+                if (bitmap == null) {
+                    files.remove(target);   // unreadable or over 4K: try another, or keep the plain colour
+                    Log.w("TvHome.Wallpaper", "Skipping unreadable image: " + target.getName());
+                    showFirst();
+                    return;
+                }
                 show(bitmap);
                 // The picture covers the whole screen: the root's plain colour under it is overdraw.
                 root.setBackground(null);
-                displayed = first.getName();
+                displayed = target.getName();
                 showCaption(false);
                 if (!displayed.equals(previous)) {
                     preferences.edit().putString("image", displayed)
                             .putLong("changed", System.currentTimeMillis()).apply();
                 }
-                return;
-            }
-            files.remove(first);   // unreadable or over 4K: try another, or keep the plain colour
-            playable = playable();
-            first = WallpaperRotation.pick(playable, previous, order, random);
-        }
+                update();   // a resume that came while decoding can now schedule the rotation
+            });
+        });
     }
 
     void start() {

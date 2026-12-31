@@ -226,6 +226,7 @@ if ! printf '%s' "$START_OUT" | grep -qF 'Status: ok' || printf '%s' "$START_OUT
 fi
 printf '%s\n' \
   "pm grant $APP_ID android.permission.ACCESS_FINE_LOCATION 2>/dev/null; echo location-granted" \
+  "pm grant $APP_ID android.permission.READ_MEDIA_IMAGES 2>/dev/null; pm grant $APP_ID android.permission.READ_EXTERNAL_STORAGE 2>/dev/null; echo media-granted" \
   "cmd package compile -m speed -f $APP_ID" \
   "$DISABLE_STOCK" \
   | "$PY" -I ../tools/tv.py --batch

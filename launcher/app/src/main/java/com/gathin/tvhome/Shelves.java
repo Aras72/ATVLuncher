@@ -77,8 +77,12 @@ final class Shelves {
 
     private final MainActivity activity;
     private final LinearLayout container;
+    /** config.xml hidden_apps, handed in by Home so the shelves never load the config a second time. */
+    private final Set<String> hiddenApps;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final ExecutorService bg = Executors.newFixedThreadPool(3);
+    /** App discovery builds its own queue, so a slow network fetch on bg never holds the shelves back. */
+    private final ExecutorService appBg = Executors.newSingleThreadExecutor();
     private final ExecutorService imgBg = Executors.newFixedThreadPool(2);
     private final List<RowCards> visualRows = new ArrayList<>();
     private final Map<String, View> tagViews = new HashMap<>();
@@ -97,6 +101,9 @@ final class Shelves {
     private boolean youtubeLoaded;
     private boolean youtubeFailed;
     private boolean loaded;
+    private boolean loadingApps;
+    /** Counts reloadApps() requests: a build that finishes after a newer request is dropped. */
+    private int buildGeneration;
     private boolean active;
     private boolean closed;
     private boolean fetching;
@@ -132,9 +139,10 @@ final class Shelves {
         }
     };
 
-    Shelves(MainActivity activity, LinearLayout container) {
+    Shelves(MainActivity activity, LinearLayout container, List<String> hiddenApps) {
         this.activity = activity;
         this.container = container;
+        this.hiddenApps = new HashSet<>(hiddenApps);
         this.density = activity.getResources().getDisplayMetrics().density;
         // Let the subtle focus zoom draw into the row padding instead of being cut off by a parent bounds.
         container.setClipChildren(false);
@@ -162,6 +170,7 @@ final class Shelves {
     void close() {
         closed = true;
         stop();
+        appBg.shutdownNow();
         bg.shutdownNow();
         imgBg.shutdownNow();
     }
@@ -174,12 +183,35 @@ final class Shelves {
         return loaded;
     }
 
+    /** A reloadApps() build is running in the background; the rows are rebuilt when it finishes. */
+    boolean isLoading() {
+        return loadingApps;
+    }
+
+    /**
+     * Rebuilds the app lists and the rows. The PackageManager queries, labels, icons and banners run on the
+     * background executor (the expensive part of a cold start), and only the finished lists are posted back to
+     * the UI thread to build the views.
+     */
     void reloadApps() {
         if (closed) return;
-        buildApps();
-        rebuildRows();
-        loaded = true;
-    }
+        final int generation = ++buildGeneration;
+        loadingApps = true;
+        // Snapshot on the UI thread what the background build must not read from live views or the adapter.
+        final Set<String> dock = new HashSet<>(activity.dockPackages());
+        final Set<String> hidden = new HashSet<>(hiddenApps);
+        appBg.execute(() -> {
+            final List<AppItem>[] built = buildApps(dock, hidden);
+            handler.post(() -> {
+                if (closed || generation != buildGeneration) return;
+                loadingApps = false;
+                if (activity.isDestroyed() || activity.isFinishing()) return;
+                tvApps = built[0];
+                phoneApps = built[1];
+                rebuildRows();
+                loaded = true;
+            });
+        });    }
 
     boolean containsApp(String pkg) {
         for (AppItem a : tvApps) if (a.pkg.equals(pkg)) return true;
@@ -255,7 +287,9 @@ final class Shelves {
 
     // ---- apps ---------------------------------------------------------------------------------
 
-    private void buildApps() {
+    /** App discovery for the shelves; runs on the background executor and touches no views. */
+    @SuppressWarnings("unchecked")
+    private List<AppItem>[] buildApps(Set<String> dock, Set<String> hiddenApps) {
         PackageManager pm = activity.getPackageManager();
         Set<String> leanbackPkgs = new HashSet<>();
         for (ResolveInfo ri : pm.queryIntentActivities(
@@ -272,9 +306,9 @@ final class Shelves {
                 byPkg.put(pkg, ri);
             }
         }
-        Set<String> skip = new HashSet<>(activity.dockPackages());
+        Set<String> skip = new HashSet<>(dock);
         Set<String> added = LibraryApps.load(activity);
-        for (String hidden : Config.load(activity).hiddenApps) if (!added.contains(hidden)) skip.add(hidden);
+        for (String hidden : hiddenApps) if (!added.contains(hidden)) skip.add(hidden);
         skip.addAll(LibraryApps.loadRemoved(activity));
 
         List<AppItem> tv = new ArrayList<>();
@@ -304,8 +338,7 @@ final class Shelves {
         Collections.sort(phone, byLabel);
         sortBySavedOrder(tv, CustomizePrefs.tvAppOrder(activity));
         sortBySavedOrder(phone, CustomizePrefs.phoneAppOrder(activity));
-        tvApps = tv;
-        phoneApps = phone;
+        return new List[]{tv, phone};
     }
 
     /** Saved order first (Move mode), then the rest alphabetically. */

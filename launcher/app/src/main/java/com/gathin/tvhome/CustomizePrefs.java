@@ -52,6 +52,14 @@ final class CustomizePrefs {
         e.putInt(REVISION, revision(c) + 1);
     }
 
+    /**
+     * Marks the settings as changed without touching a value, so Home rebuilds (recreate()) on its next resume.
+     * Used when the photo permission is granted: PhotoWallpaper could not see any photo before that.
+     */
+    static void touch(Context c) {
+        prefs(c).edit().putInt(REVISION, revision(c) + 1).apply();
+    }
+
     static boolean wallpaperOn(Context c) {
         return prefs(c).getBoolean(WALLPAPER_ON, true);
     }
