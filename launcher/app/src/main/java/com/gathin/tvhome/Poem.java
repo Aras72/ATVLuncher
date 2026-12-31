@@ -71,36 +71,74 @@ final class Poem {
             new Entry("سعدی", "عبادت به جز خدمت خلق نیست\nبه تسبیح و سجاده و دلق نیست"),
             new Entry("سعدی", "سعدیا مرد نکونام نمیرد هرگز\nمرده آن است که نامش به نکویی نبرند"),
             new Entry("سعدی", "از هر چه می‌رود سخن دوست خوش‌تر است\nپیغام آشنا نفس روح‌پرور است"),
-            new Entry("سعدی", "بگذار تا بگریم چون ابر در بهاران\nکز سنگ ناله خیزد روز وداع یاران"),
+            new Entry("سعدی", "بگذار تا بگرییم چون ابر در بهاران\nکز سنگ ناله خیزد روز وداع یاران"),
     };
 
     private static final String PREFS = "home_poem";
     private static final String DAY = "day", INDEX = "index", DECK = "deck";
+    /** A forward date further than this from the stored day is a wrong clock (an unsynced TV), not a real day change. */
+    static final int MAX_FORWARD_DAYS = 31;
 
     private Poem() {
     }
 
-    /** Today's poem: same all day, a new non-repeating one when the date changes. */
-    static Entry forDay(Context c, LocalDate day) {
-        SharedPreferences p = c.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
-        String today = day.toString();
-        int current = p.getInt(INDEX, -1);
-        if (today.equals(p.getString(DAY, "")) && current >= 0 && current < ALL.length) return ALL[current];
-        List<Integer> deck = new ArrayList<>();
-        String saved = p.getString(DECK, "");
-        if (saved != null && !saved.isEmpty()) {
-            for (String s : saved.split(",")) {
-                try {
-                    int n = Integer.parseInt(s);
-                    if (n >= 0 && n < ALL.length) deck.add(n);
-                } catch (NumberFormatException ignored) {
-                    // skip a damaged entry
-                }
+    /** What is stored for the poem on screen: the calendar day it was chosen for, its index and the rest of the deck. */
+    static final class State {
+        final String day;
+        final int index;
+        final String deck;
+
+        State(String day, int index, String deck) {
+            this.day = day == null ? "" : day;
+            this.index = index;
+            this.deck = deck == null ? "" : deck;
+        }
+
+        boolean hasPoem() {
+            return index >= 0 && index < ALL.length;
+        }
+    }
+
+    /**
+     * Advances the stored state for {@code today}; pure so the clock scenarios can be unit tested.
+     *
+     * <p>The day only moves forward, and only a plausible step forward. A date earlier than the stored day is a
+     * clock that has not been set yet (an Android TV comes up on its build date or a stale RTC until network time
+     * arrives, and every cold boot would otherwise pull a fresh poem out of the deck before the real date is
+     * known), and a date far in the future is a clock that is ahead. In both cases the stored poem is kept
+     * untouched. Same day likewise keeps the same poem. This means a day gets at most one poem, however many
+     * times the TV is switched on or the clock is corrected.
+     */
+    static State step(State stored, LocalDate today, Random random) {
+        String key = today.toString();
+        if (stored.hasPoem()) {
+            int cmp = key.compareTo(stored.day);   // ISO yyyy-MM-dd sorts in date order
+            if (cmp == 0) return stored;
+            if (cmp < 0) return stored;            // backward clock jump: keep the poem and the state as they are
+            try {
+                long gap = java.time.temporal.ChronoUnit.DAYS.between(LocalDate.parse(stored.day), today);
+                if (gap > MAX_FORWARD_DAYS) return stored;   // clock far ahead: wait for the real date
+            } catch (java.time.format.DateTimeParseException ignored) {
+                // unreadable stored day: take today as the new day
             }
         }
-        int next = takeNext(deck, current, new Random());
-        p.edit().putString(DAY, today).putInt(INDEX, next).putString(DECK, join(deck)).apply();
-        return ALL[next];
+        List<Integer> deck = parseDeck(stored.deck);
+        int last = stored.hasPoem() ? stored.index : -1;
+        int next = takeNext(deck, last, random);
+        return new State(key, next, join(deck));
+    }
+
+    /** Today's poem: same all day, a new non-repeating one when the date moves forward. */
+    static Entry forDay(Context c, LocalDate day) {
+        SharedPreferences p = c.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+        State stored = new State(p.getString(DAY, ""), p.getInt(INDEX, -1), p.getString(DECK, ""));
+        State next = step(stored, day, new Random());
+        if (next != stored) {
+            // commit(), not apply(): this runs once a day, and the TV may lose power right after the rollover.
+            // An apply() still queued when the mains are cut would be lost, and the next boot would pick again.
+            p.edit().putString(DAY, next.day).putInt(INDEX, next.index).putString(DECK, next.deck).commit();
+        }
+        return ALL[next.index];
     }
 
     /** Pops the next index from a shuffled deck; reshuffles when empty and never repeats the previous index. */
@@ -117,6 +155,21 @@ final class Poem {
             next = other;
         }
         return next;
+    }
+
+    private static List<Integer> parseDeck(String saved) {
+        List<Integer> deck = new ArrayList<>();
+        if (saved != null && !saved.isEmpty()) {
+            for (String s : saved.split(",")) {
+                try {
+                    int n = Integer.parseInt(s);
+                    if (n >= 0 && n < ALL.length) deck.add(n);
+                } catch (NumberFormatException ignored) {
+                    // skip a damaged entry
+                }
+            }
+        }
+        return deck;
     }
 
     private static String join(List<Integer> deck) {
