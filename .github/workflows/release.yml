@@ -107,7 +107,12 @@ jobs:
           printf '%s  %s\n' "$SHA" "ATVLuncher-v${VERSION_NAME}.apk" > "release/ATVLuncher-v${VERSION_NAME}.apk.sha256"
           NOTES="release/notes.md"
           if git rev-parse -q --verify "refs/tags/${TAG}" >/dev/null 2>&1; then
-            git for-each-ref "refs/tags/${TAG}" --format='%(contents)' > "$NOTES"
+            # actions/checkout can leave a lightweight local tag on the checked-out commit; fetch the
+            # annotated tag object itself so its message becomes the release notes.
+            git fetch --force --no-tags origin "+refs/tags/${TAG}:refs/tags/${TAG}" >/dev/null 2>&1 || true
+            if [ "$(git cat-file -t "refs/tags/${TAG}" 2>/dev/null || true)" = "tag" ]; then
+              git for-each-ref "refs/tags/${TAG}" --format='%(contents)' > "$NOTES"
+            fi
           fi
           if [ ! -s "$NOTES" ]; then
             printf 'ATVLuncher v%s\n' "$VERSION_NAME" > "$NOTES"
