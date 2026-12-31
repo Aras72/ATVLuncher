@@ -17,6 +17,7 @@
     <string name="good_afternoon">Selamat Siang</string>
     <string name="good_evening">Selamat Sore</string>
     <string name="good_night">Selamat Malam</string>
+    <string name="greeting_late_night">Selamat Malam</string>
     <string name="ethernet">Ethernet</string>
     <string name="offline">Luring</string>
     <string name="not_available">Tidak tersedia di TV ini</string>

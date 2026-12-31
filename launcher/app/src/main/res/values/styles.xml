@@ -36,32 +36,65 @@
     </style>
 
     <!-- Settings rows: dark glass at rest, a warm bright card when focused (dark text by the color selectors),
-         mint-tinted when the choice is selected. -->
+         mint-tinted when the choice is selected. A row carries a small leading icon (drawableStart) and, for
+         actions, a trailing chevron (drawableEnd); both are tinted by settings_row_value with the row state. -->
     <style name="SettingsRow">
         <item name="android:layout_width">match_parent</item>
-        <item name="android:layout_height">54dp</item>
+        <item name="android:layout_height">48dp</item>
         <item name="android:gravity">center_vertical</item>
-        <item name="android:paddingStart">20dp</item>
-        <item name="android:paddingEnd">20dp</item>
+        <item name="android:paddingStart">14dp</item>
+        <item name="android:paddingEnd">14dp</item>
         <item name="android:layout_marginTop">8dp</item>
         <item name="android:background">@drawable/settings_choice_bg</item>
         <item name="android:textColor">@color/settings_row_text</item>
-        <item name="android:textSize">17sp</item>
+        <item name="android:textSize">15.5sp</item>
         <item name="android:fontFamily">@string/font_medium</item>
         <item name="android:singleLine">true</item>
         <item name="android:ellipsize">end</item>
+        <item name="android:drawablePadding">12dp</item>
+        <item name="android:drawableTint">@color/settings_row_value</item>
         <item name="android:focusable">true</item>
         <item name="android:clickable">true</item>
     </style>
-    <style name="SettingsColumnChoice" parent="SettingsRow">
+
+    <!-- A layout choice line inside LAYOUT: the option name on the left, a compact chip group on the right.
+         The chips hug their label (no stretched full-width boxes) and stay at a 38dp TV tap/focus height. -->
+    <style name="SettingsOptionRow">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:orientation">horizontal</item>
+        <item name="android:gravity">center_vertical</item>
+        <item name="android:minHeight">46dp</item>
+        <item name="android:layout_marginTop">4dp</item>
+    </style>
+    <style name="SettingsOptionLabel">
         <item name="android:layout_width">0dp</item>
         <item name="android:layout_weight">1</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:paddingStart">14dp</item>
+        <item name="android:paddingEnd">12dp</item>
+        <item name="android:textColor">#E6FFFFFF</item>
+        <item name="android:textSize">14.5sp</item>
+        <item name="android:fontFamily">@string/font_medium</item>
+        <item name="android:letterSpacing">0.01</item>
+    </style>
+    <style name="SettingsChipGroup">
+        <item name="android:layout_width">wrap_content</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:orientation">horizontal</item>
+        <item name="android:gravity">center_vertical</item>
+    </style>
+    <style name="SettingsChip" parent="SettingsRow">
+        <item name="android:layout_width">wrap_content</item>
+        <item name="android:layout_height">38dp</item>
+        <item name="android:background">@drawable/settings_chip_bg</item>
+        <item name="android:minWidth">52dp</item>
+        <item name="android:paddingStart">14dp</item>
+        <item name="android:paddingEnd">14dp</item>
+        <item name="android:layout_marginStart">6dp</item>
         <item name="android:layout_marginTop">0dp</item>
-        <item name="android:layout_marginEnd">8dp</item>
         <item name="android:gravity">center</item>
-        <item name="android:paddingStart">8dp</item>
-        <item name="android:paddingEnd">8dp</item>
-        <item name="android:textSize">16sp</item>
+        <item name="android:textSize">14.5sp</item>
     </style>
 
     <!-- A label above a group of settings rows (e.g. "Apps per row", "Wallpaper"). -->
@@ -76,8 +109,10 @@
     <style name="SettingsNote">
         <item name="android:layout_width">match_parent</item>
         <item name="android:layout_height">wrap_content</item>
-        <item name="android:textColor">#99FFFFFF</item>
-        <item name="android:textSize">13.5sp</item>
+        <item name="android:paddingStart">46dp</item>
+        <item name="android:paddingEnd">10dp</item>
+        <item name="android:textColor">#8CFFFFFF</item>
+        <item name="android:textSize">12.5sp</item>
         <item name="android:lineSpacingExtra">2sp</item>
         <item name="android:fontFamily">@string/font_body</item>
     </style>
@@ -103,34 +138,43 @@
         <item name="android:textColor">@color/dialog_button_primary_text</item>
     </style>
 
-    <!-- A section card on the settings screens: rounded dark glass, generous padding. -->
+    <!-- A section card on the settings screens: rounded dark glass, compact padding. -->
     <style name="SettingsCard">
         <item name="android:layout_width">match_parent</item>
         <item name="android:layout_height">wrap_content</item>
         <item name="android:orientation">vertical</item>
-        <item name="android:layout_marginTop">16dp</item>
-        <item name="android:paddingStart">20dp</item>
-        <item name="android:paddingEnd">20dp</item>
-        <item name="android:paddingTop">18dp</item>
-        <item name="android:paddingBottom">20dp</item>
+        <item name="android:paddingStart">12dp</item>
+        <item name="android:paddingEnd">12dp</item>
+        <item name="android:paddingTop">12dp</item>
+        <item name="android:paddingBottom">12dp</item>
         <item name="android:background">@drawable/settings_panel_bg</item>
     </style>
-    <style name="SettingsCardTitle">
+
+    <!-- A section header on the settings screens: a thin mint bar beside a small letterspaced mint label,
+         the same mark CustomizeActivity draws above its groups. -->
+    <style name="SettingsSectionHeader">
         <item name="android:layout_width">match_parent</item>
         <item name="android:layout_height">wrap_content</item>
-        <item name="android:textColor">#E6E2C799</item>
+        <item name="android:orientation">horizontal</item>
+        <item name="android:gravity">center_vertical</item>
+        <item name="android:paddingStart">6dp</item>
+        <item name="android:paddingEnd">6dp</item>
+        <item name="android:layout_marginTop">16dp</item>
+        <item name="android:layout_marginBottom">8dp</item>
+    </style>
+    <style name="SettingsSectionBar">
+        <item name="android:layout_width">4dp</item>
+        <item name="android:layout_height">14dp</item>
+        <item name="android:layout_marginEnd">10dp</item>
+        <item name="android:background">@drawable/settings_section_bar</item>
+    </style>
+    <style name="SettingsSectionTitle">
+        <item name="android:layout_width">wrap_content</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:textColor">#CC9FE0B9</item>
         <item name="android:textSize">12.5sp</item>
         <item name="android:fontFamily">@string/font_medium</item>
         <item name="android:letterSpacing">0.16</item>
         <item name="android:textAllCaps">true</item>
-    </style>
-    <style name="SettingsFieldLabel">
-        <item name="android:layout_width">match_parent</item>
-        <item name="android:layout_height">wrap_content</item>
-        <item name="android:layout_marginTop">16dp</item>
-        <item name="android:textColor">#D9FFFFFF</item>
-        <item name="android:textSize">14.5sp</item>
-        <item name="android:fontFamily">@string/font_medium</item>
-        <item name="android:letterSpacing">0.01</item>
     </style>
 </resources>

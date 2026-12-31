@@ -16,6 +16,7 @@
     <string name="good_evening">Good evening</string>
     <string name="good_forenoon">Good late morning</string>
     <string name="good_night">Good night</string>
+    <string name="greeting_late_night">Late night</string>
     <string name="festival_dussehra_greeting">Happy Dussehra</string>
     <string name="festival_diwali_greeting">Happy Diwali</string>
     <string name="festival_halloween_greeting">Happy Halloween</string>
@@ -51,6 +52,7 @@
     <string name="home_settings">Choose default home</string>
     <string name="home_settings_help">Select your original home to stop using ATVLuncher as Home, or ATVLuncher to switch back. The original launcher must be enabled and your TV must provide a home picker; use the restore script first if it was disabled.</string>
     <string name="launcher_settings">Launcher settings</string>
+    <string name="launcher_settings_subtitle">Changes save instantly and apply on Home.</string>
     <string name="native_settings">Native settings</string>
     <string name="columns_label">Apps per row</string>
     <string name="rows_below_dock_label">Rows below dock</string>

@@ -3188,6 +3188,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         Locale locale = getResources().getConfiguration().getLocales().get(0);
         int res;
         switch (Greeting.dayPart(hour, locale.getLanguage(), locale.getCountry())) {
+            case Greeting.LATE_NIGHT: res = R.string.greeting_late_night; break;
             case Greeting.MORNING: res = R.string.good_morning; break;
             case Greeting.FORENOON: res = R.string.good_forenoon; break;
             case Greeting.AFTERNOON: res = R.string.good_afternoon; break;

@@ -16,6 +16,7 @@
     <string name="good_afternoon">Xin chào</string>
     <string name="good_evening">Xin chào</string>
     <string name="good_night">Xin chào</string>
+    <string name="greeting_late_night">Xin chào</string>
     <string name="ethernet">Ethernet</string>
     <string name="offline">Mất mạng</string>
     <string name="not_available">TV này không hỗ trợ</string>

@@ -17,6 +17,7 @@
     <string name="good_afternoon">Goedemiddag</string>
     <string name="good_evening">Goedenavond</string>
     <string name="good_night">Goedenacht</string>
+    <string name="greeting_late_night">Goedenacht</string>
     <string name="ethernet">Ethernet</string>
     <string name="offline">Offline</string>
     <string name="not_available">Niet beschikbaar op deze tv</string>

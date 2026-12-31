@@ -17,6 +17,7 @@
     <string name="good_afternoon">Dobré odpoledne</string>
     <string name="good_evening">Dobrý večer</string>
     <string name="good_night">Dobrou noc</string>
+    <string name="greeting_late_night">Dobrou noc</string>
     <string name="ethernet">Ethernet</string>
     <string name="offline">Bez připojení</string>
     <string name="not_available">Na této televizi není k dispozici</string>

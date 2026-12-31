@@ -17,6 +17,7 @@
     <string name="good_afternoon">Xayrli kun</string>
     <string name="good_evening">Xayrli kech</string>
     <string name="good_night">Xayrli tun</string>
+    <string name="greeting_late_night">Xayrli tun</string>
     <string name="ethernet">Ethernet</string>
     <string name="offline">Internet yoʻq</string>
     <string name="not_available">Bu televizorda mavjud emas</string>

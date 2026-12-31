@@ -17,6 +17,7 @@
     <string name="good_afternoon">Hyvää päivää</string>
     <string name="good_evening">Hyvää iltaa</string>
     <string name="good_night">Hyvää yötä</string>
+    <string name="greeting_late_night">Hyvää yötä</string>
     <string name="ethernet">Ethernet</string>
     <string name="offline">Ei yhteyttä</string>
     <string name="not_available">Ei käytettävissä tässä televisiossa</string>

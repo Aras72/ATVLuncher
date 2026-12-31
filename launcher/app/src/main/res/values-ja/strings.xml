@@ -16,6 +16,7 @@
     <string name="good_evening">こんばんは</string>
     <string name="good_forenoon">おはようございます</string>
     <string name="good_night">おやすみなさい</string>
+    <string name="greeting_late_night">おやすみなさい</string>
     <string name="festival_dussehra_greeting">ダシェラおめでとう</string>
     <string name="festival_diwali_greeting">ディワリおめでとう</string>
     <string name="festival_halloween_greeting">ハッピーハロウィン</string>
