@@ -91,10 +91,11 @@ final class Shelves {
     private final float density;
     private List<AppItem> tvApps = new ArrayList<>();
     private List<AppItem> phoneApps = new ArrayList<>();
-    private List<Football360.Match> matches;
+    private List<RowFeed.Item> matches;
+    private int matchesMode = RowFeed.MODE_MATCHES;
     private boolean matchesLoaded;
     private boolean matchesFailed;
-    private List<ImdbNewMovies.Movie> movies;
+    private List<RowFeed.Item> movies;
     private boolean moviesLoaded;
     private boolean moviesFailed;
     private List<YouTubeFeed.Video> youtubeVideos;
@@ -392,19 +393,22 @@ final class Shelves {
     private void fetchMatches() {
         if (fetching || closed) return;
         fetching = true;
+        // The built-in Football 360 source, or the custom link the owner set in CustomizeActivity -> Rows.
+        final String source = CustomizePrefs.matchesSource(activity);
         bg.execute(() -> {
-            List<Football360.Match> got = null;
+            RowFeed.Result got = null;
             try {
-                got = Football360.fetchToday();
+                got = RowFeed.fetchMatches(source);
             } catch (Exception e) {
-                Log.w(TAG, "Football 360 fetch failed", e);
+                Log.w(TAG, "Matches fetch failed", e);
             }
-            final List<Football360.Match> result = got;
+            final RowFeed.Result result = got;
             handler.post(() -> {
                 fetching = false;
                 if (closed) return;
                 if (result != null) {
-                    matches = result;
+                    matches = result.items;
+                    matchesMode = result.mode;
                     matchesLoaded = true;
                     matchesFailed = false;
                 } else {
@@ -418,19 +422,21 @@ final class Shelves {
     private void fetchMovies() {
         if (fetchingMovies || closed) return;
         fetchingMovies = true;
+        // The built-in IMDb source, or the custom link the owner set in CustomizeActivity -> Rows.
+        final String source = CustomizePrefs.moviesSource(activity);
         bg.execute(() -> {
-            List<ImdbNewMovies.Movie> got = null;
+            RowFeed.Result got = null;
             try {
-                got = ImdbNewMovies.fetch();
+                got = RowFeed.fetchMovies(source);
             } catch (Exception e) {
-                Log.w(TAG, "IMDb fetch failed", e);
+                Log.w(TAG, "Movies fetch failed", e);
             }
-            final List<ImdbNewMovies.Movie> result = got;
+            final RowFeed.Result result = got;
             handler.post(() -> {
                 fetchingMovies = false;
                 if (closed) return;
                 if (result != null) {
-                    movies = result;
+                    movies = result.items;
                     moviesLoaded = true;
                     moviesFailed = false;
                 } else {
@@ -439,6 +445,22 @@ final class Shelves {
                 rebuildRows();
             });
         });
+    }
+
+    /** Display name of the Movies row's source for its loading / error line. */
+    private String moviesSourceName() {
+        String source = CustomizePrefs.moviesSource(activity);
+        if (RowFeed.isImdbSource(source)) return "IMDb";
+        String h = RowFeed.hostOf(RowFeed.normalizeUrl(source));
+        return h.isEmpty() ? "IMDb" : h;
+    }
+
+    /** Display name of the Football 360 row's source for its loading / error line. */
+    private String matchesSourceName() {
+        String source = CustomizePrefs.matchesSource(activity);
+        if (RowFeed.isFootballSource(source)) return "Football 360";
+        String h = RowFeed.hostOf(RowFeed.normalizeUrl(source));
+        return h.isEmpty() ? "Football 360" : h;
     }
 
     private void fetchYoutube() {
@@ -567,13 +589,12 @@ final class Shelves {
         });
     }
 
-    /** Original tile look with the same corner radius as the image and a white focus ring, no zoom. */
+    /** Tile look: a dark rounded card exactly clipped to its radius, no zoom, no ring (the glass highlight glides). */
     private void styleOriginalTile(View card, final int radiusPx) {
         GradientDrawable bg = new GradientDrawable();
         bg.setColor(0xFF1C1C1E);
         bg.setCornerRadius(radiusPx);
         card.setBackground(bg);
-        card.setForeground(activity.getDrawable(R.drawable.shelf_focus_ring));
         card.setFocusable(true);
         card.setClickable(true);
         card.setClipToOutline(true);
@@ -591,10 +612,6 @@ final class Shelves {
         label.animate().alpha(focused ? 1f : 0f)
                 .translationY(focused ? 0f : -density * 2f)
                 .setDuration(130).start();
-    }
-
-    private void addFocusRing(View view) {
-        view.setForeground(activity.getDrawable(R.drawable.shelf_focus_ring));
     }
 
     private int gridContentWidthPx() {
@@ -642,6 +659,7 @@ final class Shelves {
                 styleOriginalTile(card, radiusPx);
                 String tag = "tv:" + i;
                 card.setTag(tag);
+                card.setTag(R.id.shelf_card, Boolean.TRUE);
                 currentTags.put(tag, card);
                 ImageView img = new ImageView(activity);
                 img.setScaleType(ImageView.ScaleType.CENTER_CROP);
@@ -658,10 +676,11 @@ final class Shelves {
                 label.setGravity(Gravity.CENTER);
                 label.setTextColor(0xE6FFFFFF);
                 label.setTypeface(activity.getResources().getFont(R.font.vazirmatn_medium));
+                label.setIncludeFontPadding(false);
                 label.setAlpha(0f);
                 label.setTranslationY(-density * 4f);
-                LinearLayout.LayoutParams llp = new LinearLayout.LayoutParams(tileW, dp(16));
-                llp.topMargin = dp(4);
+                LinearLayout.LayoutParams llp = new LinearLayout.LayoutParams(tileW, dp(18));
+                llp.topMargin = dp(3);
                 item.addView(label, llp);
 
                 card.setOnClickListener(v -> {
@@ -683,7 +702,10 @@ final class Shelves {
                 wireCard(card, rc, within);
                 card.setOnFocusChangeListener((v, focused) -> {
                     focusLabel(label, focused);
-                    if (focused) rc.last = within;
+                    if (focused) {
+                        rc.last = within;
+                        activity.onShelfCardFocused(card, radiusPx);
+                    }
                 });
                 rc.cards.add(card);
                 rowView.addView(item);
@@ -728,17 +750,19 @@ final class Shelves {
                 item.setPadding(0, dp(4), 0, dp(1));
                 item.setLayoutParams(new LinearLayout.LayoutParams(cell, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-                // Just the app's own square icon: no card, border or tint around it.
+                // The app's own square icon, kept square: its corners are clipped to the same rounded square the
+                // glass highlight draws, so no icon corner can poke out of the highlight on focus.
+                final int iconRadius = Math.max(dp(6), Math.round(iconSize * 0.22f));
                 FrameLayout box = new FrameLayout(activity);
                 LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(iconSize + dp(4), iconSize + dp(4));
                 box.setLayoutParams(blp);
-                box.setForeground(activity.getDrawable(R.drawable.shelf_focus_ring));
                 box.setFocusable(true);
                 box.setClickable(true);
                 box.setClipChildren(false);
                 box.setClipToPadding(false);
                 String tag = "phone:" + i;
                 box.setTag(tag);
+                box.setTag(R.id.shelf_card, Boolean.TRUE);
                 currentTags.put(tag, box);
 
                 ImageView icon = new ImageView(activity);
@@ -747,6 +771,13 @@ final class Shelves {
                 icon.setScaleType(ImageView.ScaleType.FIT_CENTER);
                 icon.setImageDrawable(a.icon);
                 icon.setContentDescription(a.label);
+                icon.setClipToOutline(true);
+                icon.setOutlineProvider(new ViewOutlineProvider() {
+                    @Override
+                    public void getOutline(View view, Outline outline) {
+                        outline.setRoundRect(0, 0, view.getWidth(), view.getHeight(), iconRadius);
+                    }
+                });
                 box.addView(icon);
                 item.addView(box);
 
@@ -758,10 +789,11 @@ final class Shelves {
                 label.setGravity(Gravity.CENTER);
                 label.setTextColor(0xE6FFFFFF);
                 label.setTypeface(activity.getResources().getFont(R.font.vazirmatn_medium));
+                label.setIncludeFontPadding(false);
                 label.setAlpha(0f);
                 label.setTranslationY(-density * 4f);
-                LinearLayout.LayoutParams llp = new LinearLayout.LayoutParams(cell, dp(15));
-                llp.topMargin = dp(3);
+                LinearLayout.LayoutParams llp = new LinearLayout.LayoutParams(cell, dp(16));
+                llp.topMargin = dp(2);
                 item.addView(label, llp);
 
                 box.setOnClickListener(v -> {
@@ -783,7 +815,11 @@ final class Shelves {
                 wireCard(box, rc, within);
                 box.setOnFocusChangeListener((v, focused) -> {
                     focusLabel(label, focused);
-                    if (focused) rc.last = within;
+                    if (focused) {
+                        rc.last = within;
+                        // The highlight hugs the icon itself (the same rounded square), not the padded box.
+                        activity.onShelfCardFocused(icon, iconRadius);
+                    }
                 });
                 rc.cards.add(box);
                 rowView.addView(item);
@@ -804,7 +840,8 @@ final class Shelves {
         section.addView(title);
         if (movies == null || movies.isEmpty()) {
             section.addView(placeholder(movies == null
-                    ? (moviesFailed ? "ارتباط با IMDb برقرار نشد" : "در حال دریافت فیلم‌ها از IMDb…")
+                    ? (moviesFailed ? "ارتباط با " + moviesSourceName() + " برقرار نشد"
+                    : "در حال دریافت فیلم‌ها از " + moviesSourceName() + "…")
                     : "فیلم تازه‌ای برای نمایش نیست"));
             container.addView(section);
             return;
@@ -815,7 +852,7 @@ final class Shelves {
         rc.anchor = title;
         for (int i = 0; i < movies.size(); i++) {
             String tag = "movies:" + i;
-            View card = makeMovieCard(movies.get(i), rc, i, tag);
+            View card = makeFeedCard(movies.get(i), rc, i, tag);
             box.addView(card);
         }
         section.addView(scroller);
@@ -825,60 +862,78 @@ final class Shelves {
         currentTags.clear();
     }
 
-    private View makeMovieCard(ImdbNewMovies.Movie m, RowCards rc, int index, String tag) {
+    /**
+     * One card of the Movies / Football 360 row when it is fed by a custom feed: a poster card for IMDb titles
+     * (3:4 poster) or a wide 16:9 thumbnail card for RSS/JSON items; no image means a text-only link card.
+     */
+    private View makeFeedCard(RowFeed.Item m, RowCards rc, int index, String tag) {
+        final int radiusPx = dp(11);
+        boolean posterShape = m.imageShape == RowFeed.IMAGE_POSTER;
+        boolean hasImage = m.imageUrl != null && !m.imageUrl.isEmpty();
         LinearLayout card = new LinearLayout(activity);
         card.setOrientation(LinearLayout.VERTICAL);
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(116), ViewGroup.LayoutParams.WRAP_CONTENT);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                dp(posterShape ? 116 : 154), ViewGroup.LayoutParams.WRAP_CONTENT);
         lp.setMarginEnd(dp(9));
         card.setLayoutParams(lp);
         card.setPadding(dp(5), dp(5), dp(5), dp(6));
         styleFramedCard(card, 11);
         card.setTag(tag);
+        card.setTag(R.id.shelf_card, Boolean.TRUE);
         currentTags.put(tag, card);
 
-        ImageView poster = new ImageView(activity);
-        poster.setScaleType(ImageView.ScaleType.CENTER_CROP);
-        GradientDrawable ph = new GradientDrawable();
-        ph.setColor(0xFF15202B);
-        ph.setCornerRadius(dp(7));
-        poster.setBackground(ph);
-        poster.setClipToOutline(true);
-        poster.setOutlineProvider(new ViewOutlineProvider() {
-            @Override
-            public void getOutline(View view, Outline outline) {
-                outline.setRoundRect(0, 0, view.getWidth(), view.getHeight(), dp(7));
-            }
-        });
-        card.addView(poster, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(156)));
-        loadThumb(poster, m.posterUrl);
+        if (hasImage) {
+            ImageView poster = new ImageView(activity);
+            poster.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            GradientDrawable ph = new GradientDrawable();
+            ph.setColor(0xFF15202B);
+            ph.setCornerRadius(dp(7));
+            poster.setBackground(ph);
+            poster.setClipToOutline(true);
+            poster.setOutlineProvider(new ViewOutlineProvider() {
+                @Override
+                public void getOutline(View view, Outline outline) {
+                    outline.setRoundRect(0, 0, view.getWidth(), view.getHeight(), dp(7));
+                }
+            });
+            int imageH = posterShape ? dp(156) : dp(84);
+            card.addView(poster, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, imageH));
+            loadThumb(poster, m.imageUrl);
+        }
 
         TextView title = new TextView(activity);
         title.setText(m.title);
-        title.setTextSize(11f);
+        title.setTextSize(posterShape ? 11f : 12f);
         title.setMaxLines(2);
         title.setEllipsize(TextUtils.TruncateAt.END);
         title.setTextColor(Color.WHITE);
         title.setTypeface(activity.getResources().getFont(R.font.vazirmatn_regular));
         title.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
-        title.setPadding(0, dp(4), 0, 0);
+        title.setPadding(0, hasImage ? dp(4) : dp(2), 0, 0);
         card.addView(title, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        TextView meta = new TextView(activity);
-        meta.setText(ImdbNewMovies.metaText(m));
-        meta.setTextSize(10f);
-        meta.setSingleLine(true);
-        meta.setTextColor(0x99FFFFFF);
-        meta.setTypeface(activity.getResources().getFont(R.font.vazirmatn_medium));
-        meta.setPadding(0, dp(2), 0, 0);
-        card.addView(meta, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        if (m.subtitle != null && !m.subtitle.isEmpty()) {
+            TextView meta = new TextView(activity);
+            meta.setText(m.subtitle);
+            meta.setTextSize(10f);
+            meta.setSingleLine(true);
+            meta.setEllipsize(TextUtils.TruncateAt.END);
+            meta.setTextColor(0x99FFFFFF);
+            meta.setTypeface(activity.getResources().getFont(R.font.vazirmatn_medium));
+            meta.setPadding(0, dp(2), 0, 0);
+            card.addView(meta, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        }
 
-        card.setOnClickListener(v -> openMovie(m));
+        card.setOnClickListener(v -> openLink(m.link));
         wireCard(card, rc, index);
         card.setOnFocusChangeListener((v, focused) -> {
-            if (focused) rc.last = index;
+            if (focused) {
+                rc.last = index;
+                activity.onShelfCardFocused(card, radiusPx);
+            }
         });
         rc.cards.add(card);
         return card;
@@ -887,12 +942,14 @@ final class Shelves {
     private void buildMatchesSection() {
         LinearLayout section = new LinearLayout(activity);
         section.setOrientation(LinearLayout.VERTICAL);
-        View title = sectionTitle("بازی‌های امروز");
+        boolean matchShape = matchesMode == RowFeed.MODE_MATCHES;
+        // A custom feed on this row names the section after its site; Football 360 keeps today's matches title.
+        View title = sectionTitle(matchShape ? "بازی‌های امروز" : matchesSourceName());
         section.addView(title);
         if (matches == null || matches.isEmpty()) {
             section.addView(placeholder(matches == null
-                    ? (matchesFailed ? "ارتباط با Football 360 برقرار نشد" : "در حال دریافت بازی‌ها…")
-                    : "بازی‌ای برای امروز ثبت نشده"));
+                    ? (matchesFailed ? "ارتباط با " + matchesSourceName() + " برقرار نشد" : "در حال دریافت بازی‌ها…")
+                    : (matchShape ? "بازی‌ای برای امروز ثبت نشده" : "آیتم تازه‌ای برای نمایش نیست")));
             container.addView(section);
             return;
         }
@@ -902,7 +959,8 @@ final class Shelves {
         rc.anchor = title;
         for (int i = 0; i < matches.size(); i++) {
             String tag = "matches:" + i;
-            View card = makeMatchCard(matches.get(i), rc, i, tag);
+            View card = matchShape ? makeMatchCard(matches.get(i), rc, i, tag)
+                    : makeFeedCard(matches.get(i), rc, i, tag);
             box.addView(card);
         }
         section.addView(scroller);
@@ -923,12 +981,17 @@ final class Shelves {
         scroller.setClipChildren(false);
         scroller.setClipToPadding(false);
         scroller.setDescendantFocusability(ViewGroup.FOCUS_AFTER_DESCENDANTS);
+        // A focus move scrolls the row sideways; the floating glass highlight follows its card (see Home).
+        scroller.setOnScrollChangeListener((v, scrollX, scrollY, oldScrollX, oldScrollY) -> {
+            if (scrollX != oldScrollX) activity.onShelfRowScrolled();
+        });
         scroller.addView(box, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         return scroller;
     }
 
-    private View makeMatchCard(Football360.Match m, RowCards rc, int index, String tag) {
+    private View makeMatchCard(RowFeed.Item m, RowCards rc, int index, String tag) {
+        final int radiusPx = dp(11);
         LinearLayout card = new LinearLayout(activity);
         card.setOrientation(LinearLayout.VERTICAL);
         card.setGravity(Gravity.CENTER_VERTICAL);
@@ -938,6 +1001,7 @@ final class Shelves {
         card.setPadding(dp(12), dp(4), dp(12), dp(4));
         styleFramedCard(card, 11);
         card.setTag(tag);
+        card.setTag(R.id.shelf_card, Boolean.TRUE);
         currentTags.put(tag, card);
 
         TextView title = new TextView(activity);
@@ -953,7 +1017,7 @@ final class Shelves {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         TextView status = new TextView(activity);
-        status.setText(m.live ? "الان زنده" : "امروز " + Football360.timeText(m));
+        status.setText(m.subtitle);
         status.setTextSize(11f);
         status.setTextColor(m.live ? 0xFFFF5A5F : 0xB3FFFFFF);
         status.setTypeface(activity.getResources().getFont(R.font.vazirmatn_regular));
@@ -964,11 +1028,14 @@ final class Shelves {
         slp.topMargin = dp(1);
         card.addView(status, slp);
 
-        card.setOnClickListener(v -> openMatch(m));
-        // No focus zoom on match cards: the white focus rim stays fully inside the card.
+        card.setOnClickListener(v -> openLink(m.link));
+        // No focus zoom on match cards: the glass highlight sits exactly on the card.
         wireCard(card, rc, index);
         card.setOnFocusChangeListener((v, focused) -> {
-            if (focused) rc.last = index;
+            if (focused) {
+                rc.last = index;
+                activity.onShelfCardFocused(card, radiusPx);
+            }
         });
         rc.cards.add(card);
         return card;
@@ -1011,6 +1078,7 @@ final class Shelves {
         card.setPadding(dp(5), dp(5), dp(5), dp(6));
         styleFramedCard(card, 11);
         card.setTag(tag);
+        card.setTag(R.id.shelf_card, Boolean.TRUE);
         currentTags.put(tag, card);
 
         ImageView thumb = new ImageView(activity);
@@ -1056,7 +1124,10 @@ final class Shelves {
         card.setOnClickListener(view -> openYoutube(v));
         wireCard(card, rc, index);
         card.setOnFocusChangeListener((view, focused) -> {
-            if (focused) rc.last = index;
+            if (focused) {
+                rc.last = index;
+                activity.onShelfCardFocused(card, dp(11));
+            }
         });
         rc.cards.add(card);
         return card;
@@ -1179,25 +1250,20 @@ final class Shelves {
         }
     }
 
-    private void openMovie(ImdbNewMovies.Movie m) {
-        String url = "https://www.imdb.com/title/" + m.id + "/";
-        Intent web = new Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+    /** Opens a card's link: IMDb titles try the IMDb app first, then the browser (or the app that handles the link). */
+    private void openLink(String link) {
+        if (link == null || link.isEmpty()) return;
         try {
-            activity.startActivity(new Intent(web).setPackage("com.imdb.mobile"));
-            return;
-        } catch (Exception ignored) {
-            // IMDb app is not installed: open the same title page in the browser.
-        }
-        try {
-            activity.startActivity(web);
-        } catch (Exception e) {
-            Toast.makeText(activity, R.string.not_available, Toast.LENGTH_SHORT).show();
-        }
-    }
-
-    private void openMatch(Football360.Match m) {
-        try {
-            activity.startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(m.deepLink))
+            if (link.contains("imdb.com/title/")) {
+                try {
+                    activity.startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(link))
+                            .setPackage("com.imdb.mobile").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+                    return;
+                } catch (Exception ignored) {
+                    // IMDb app is not installed: open the same title page in the browser.
+                }
+            }
+            activity.startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(link))
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
         } catch (Exception e) {
             Toast.makeText(activity, R.string.not_available, Toast.LENGTH_SHORT).show();

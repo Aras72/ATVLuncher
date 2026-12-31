@@ -267,7 +267,7 @@ final class AppUpdater {
 
     // ---- check ---------------------------------------------------------------------------------
 
-    /** "بررسی به‌روزرسانی" from the Settings hold-OK menu: checks on a worker, answers on the UI thread. */
+    /** "Check for updates" from the Settings hold-OK menu: checks on a worker, answers on the UI thread. */
     static void checkForUpdates(Activity activity) {
         final AlertDialog checking = new AlertDialog.Builder(activity)
                 .setTitle(R.string.check_updates)
@@ -322,7 +322,7 @@ final class AppUpdater {
     private static void showUpToDate(Activity activity) {
         new AlertDialog.Builder(activity)
                 .setTitle(R.string.update_up_to_date_title)
-                .setMessage(activity.getString(R.string.update_up_to_date, faDigits(installedVersionName(activity))))
+                .setMessage(activity.getString(R.string.update_up_to_date, installedVersionName(activity)))
                 .setPositiveButton(R.string.update_ok, null)
                 .show();
     }
@@ -334,9 +334,9 @@ final class AppUpdater {
         String installedName = installedVersionName(activity);
         if (installedName.isEmpty()) installedName = Long.toString(installed);
         String body = activity.getString(R.string.update_available_body,
-                faDigits(installedName), faDigits(release.versionName), notes);
+                installedName, release.versionName, notes);
         new AlertDialog.Builder(activity)
-                .setTitle(activity.getString(R.string.update_available_title, faDigits(release.versionName)))
+                .setTitle(activity.getString(R.string.update_available_title, release.versionName))
                 .setMessage(body)
                 .setPositiveButton(R.string.update_download_install, (d, w) -> downloadAndInstall(activity, release))
                 .setNegativeButton(R.string.update_close, null)
@@ -374,7 +374,7 @@ final class AppUpdater {
                     bar.setIndeterminate(!hasTotal);
                     if (hasTotal) bar.setProgress(pct);
                     if (hasTotal) {
-                        label.setText(activity.getString(R.string.update_downloading, faDigits(Integer.toString(pct))));
+                        label.setText(activity.getString(R.string.update_downloading, Integer.toString(pct)));
                     }
                 }));
                 runOnUi(() -> {

@@ -1,0 +1,85 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- In-app, remote-friendly folder browser for the photo wallpaper: path, photo count, subfolders as glass
+     rows, and Select this folder. Needs no system file picker (TVs often ship none). -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/panel"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:orientation="vertical"
+    android:background="@drawable/dialog_panel_bg"
+    android:paddingStart="22dp"
+    android:paddingEnd="22dp"
+    android:paddingTop="22dp"
+    android:paddingBottom="20dp"
+    android:elevation="12dp">
+
+    <TextView
+        android:id="@+id/title"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="@string/folder_browser_title"
+        android:textColor="#FFFFFFFF"
+        android:textSize="21sp"
+        android:fontFamily="@font/vazirmatn_bold" />
+
+    <TextView
+        android:id="@+id/path"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="8dp"
+        android:singleLine="true"
+        android:ellipsize="middle"
+        android:textColor="#FFE2C799"
+        android:textSize="14.5sp"
+        android:fontFamily="@font/vazirmatn_medium" />
+
+    <TextView
+        android:id="@+id/count"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="2dp"
+        android:textColor="#99FFFFFF"
+        android:textSize="12.5sp"
+        android:fontFamily="@font/vazirmatn_regular" />
+
+    <ScrollView
+        android:id="@+id/scroll"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="12dp"
+        android:scrollbars="none"
+        android:overScrollMode="never"
+        android:descendantFocusability="afterDescendants">
+
+        <LinearLayout
+            android:id="@+id/rows"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical" />
+    </ScrollView>
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="16dp"
+        android:orientation="horizontal"
+        android:gravity="end|center_vertical">
+
+        <TextView
+            android:id="@+id/btnType"
+            style="@style/DialogButton"
+            android:text="@string/folder_browser_type" />
+
+        <TextView
+            android:id="@+id/btnCancel"
+            style="@style/DialogButton"
+            android:layout_marginStart="10dp"
+            android:text="@android:string/cancel" />
+
+        <TextView
+            android:id="@+id/btnSelect"
+            style="@style/DialogButtonPrimary"
+            android:layout_marginStart="10dp"
+            android:text="@string/folder_select" />
+    </LinearLayout>
+</LinearLayout>

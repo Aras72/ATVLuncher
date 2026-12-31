@@ -36,6 +36,8 @@ final class CustomizePrefs {
     private static final String WEATHER_PLACE = "weather_place";
     private static final String WEATHER_LAT = "weather_lat";
     private static final String WEATHER_LON = "weather_lon";
+    private static final String MOVIES_SOURCE = "movies_source";
+    private static final String MATCHES_SOURCE = "matches_source";
 
     private CustomizePrefs() {
     }
@@ -76,15 +78,27 @@ final class CustomizePrefs {
         while (s.length() > 1 && (s.endsWith("\"") || s.endsWith("'"))) s = s.substring(0, s.length() - 1);
         while (s.contains("//")) s = s.replace("//", "/");
         String lower = s.toLowerCase(java.util.Locale.ROOT);
+        if (lower.startsWith("file:")) {
+            // A file:// link pasted from a file manager, e.g. file:///storage/emulated/0/MyPhotos.
+            s = s.substring(5).replaceFirst("^/+", "/");
+            lower = s.toLowerCase(java.util.Locale.ROOT);
+        }
         for (String prefix : new String[]{"/storage/emulated/0/", "storage/emulated/0/", "/sdcard/", "sdcard/"}) {
             if (lower.startsWith(prefix)) {
                 s = s.substring(prefix.length());
                 break;
             }
         }
-        while (s.startsWith("/")) s = s.substring(1);
-        if (s.isEmpty() || s.equals(".")) return DEFAULT_FOLDER;
-        return s.endsWith("/") ? s : s + "/";
+        // Relative segments only: drop empty pieces and "." / ".." so the folder stays inside shared storage.
+        StringBuilder sb = new StringBuilder();
+        for (String part : s.split("/")) {
+            if (part.isEmpty() || part.equals(".") || part.equals("..")) continue;
+            if (sb.length() > 0) sb.append('/');
+            sb.append(part);
+        }
+        s = sb.toString();
+        if (s.isEmpty()) return DEFAULT_FOLDER;
+        return s + "/";
     }
 
     static int intervalSec(Context c) {
@@ -315,5 +329,45 @@ final class CustomizePrefs {
         SharedPreferences.Editor e = prefs(c).edit().putString(VISIBLE, join(visible));
         bump(e, c);
         e.apply();
+    }
+
+    /**
+     * Custom source link of the Movies row (RSS/Atom feed, JSON feed or a website); empty means the built-in
+     * IMDb source. Read by Shelves on every fetch, so a change takes effect at the next Home rebuild.
+     */
+    static String moviesSource(Context c) {
+        return prefs(c).getString(MOVIES_SOURCE, "");
+    }
+
+    /** Saves the Movies source link; empty (or null) restores the built-in IMDb default. */
+    static void setMoviesSource(Context c, String url) {
+        SharedPreferences.Editor e = prefs(c).edit();
+        if (url == null || url.trim().isEmpty()) e.remove(MOVIES_SOURCE);
+        else e.putString(MOVIES_SOURCE, url.trim());
+        bump(e, c);
+        e.apply();
+    }
+
+    /** Custom source link of the Football 360 row; empty means the built-in Football 360 source. */
+    static String matchesSource(Context c) {
+        return prefs(c).getString(MATCHES_SOURCE, "");
+    }
+
+    /** Saves the Football 360 source link; empty (or null) restores the built-in Football 360 default. */
+    static void setMatchesSource(Context c, String url) {
+        SharedPreferences.Editor e = prefs(c).edit();
+        if (url == null || url.trim().isEmpty()) e.remove(MATCHES_SOURCE);
+        else e.putString(MATCHES_SOURCE, url.trim());
+        bump(e, c);
+        e.apply();
+    }
+
+    /** The display name under a source row: "IMDb (default)" / "Football 360 (default)", else the link itself. */
+    static String sourceValue(String saved, String defaultLabel) {
+        if (saved == null || saved.trim().isEmpty()) return defaultLabel + " (default)";
+        String s = saved.trim();
+        s = s.replaceFirst("(?i)^https?://", "");
+        if (s.length() > 34) s = s.substring(0, 31) + "…";
+        return s;
     }
 }

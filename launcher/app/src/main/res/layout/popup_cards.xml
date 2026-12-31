@@ -6,7 +6,7 @@
     android:layout_height="wrap_content"
     android:orientation="vertical"
     android:background="@drawable/glass_panel"
-    android:padding="6dp"
+    android:padding="8dp"
     android:elevation="12dp">
 
     <TextView
@@ -17,7 +17,7 @@
         android:paddingTop="8dp"
         android:paddingBottom="6dp"
         android:text="@string/module_cards"
-        android:textColor="#8CFFFFFF"
+        android:textColor="#E6E2C799"
         android:textSize="11sp"
         android:fontFamily="@string/font_medium"
         android:letterSpacing="0.18"

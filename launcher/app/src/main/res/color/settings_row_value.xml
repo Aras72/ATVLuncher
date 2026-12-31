@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Value / chevron of a settings row: warm sand on the dark glass, deep warm grey on the focused card. -->
+<selector xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:state_focused="true" android:color="#CC1A1C20" />
+    <item android:color="#FFE2C799" />
+</selector>

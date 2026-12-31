@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Keyed tag on every focusable card of the shelves below the dock (TV/phone apps, movies, matches,
+         YouTube), so the Home screen can tell a shelf card from the dock tiles when focus moves. -->
+    <item name="shelf_card" type="id" />
+</resources>

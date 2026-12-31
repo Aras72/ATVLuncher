@@ -5,6 +5,7 @@ import org.junit.Test;
 import java.util.Arrays;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertTrue;
 
 public class CustomizePrefsTest {
 
@@ -29,5 +30,26 @@ public class CustomizePrefsTest {
         assertEquals("Pictures/Wallpapers/", CustomizePrefs.normalizeFolder("/sdcard/Pictures/Wallpapers"));
         assertEquals("Download/walls/", CustomizePrefs.normalizeFolder("/storage/emulated/0/Download/walls/"));
         assertEquals("Pictures/", CustomizePrefs.normalizeFolder("/"));
+    }
+
+    @Test
+    public void fullPathsFromTheFolderBrowserOrAFileManagerAlsoWork() {
+        assertEquals("MyPhotos/", CustomizePrefs.normalizeFolder("/storage/emulated/0/MyPhotos"));
+        assertEquals("Pictures/Family/", CustomizePrefs.normalizeFolder("/storage/emulated/0/Pictures/Family"));
+        assertEquals("DCIM/Camera/", CustomizePrefs.normalizeFolder("file:///storage/emulated/0/DCIM/Camera"));
+        assertEquals("Download/walls/", CustomizePrefs.normalizeFolder("/sdcard/Download/walls"));
+        // Relative segments never climb out of shared storage.
+        assertEquals("etc/", CustomizePrefs.normalizeFolder("/storage/emulated/0/../../etc"));
+        assertEquals("Pictures/", CustomizePrefs.normalizeFolder("."));
+    }
+
+    @Test
+    public void sourceValueShowsTheDefaultOrTheTrimmedLink() {
+        assertEquals("IMDb (default)", CustomizePrefs.sourceValue("", "IMDb"));
+        assertEquals("Football 360 (default)", CustomizePrefs.sourceValue(null, "Football 360"));
+        assertEquals("example.com/feed", CustomizePrefs.sourceValue("https://example.com/feed", "IMDb"));
+        String shortened = CustomizePrefs.sourceValue("https://example.com/a-very-long-feed-link/that-goes-on-and-on", "IMDb");
+        assertEquals(32, shortened.length());
+        assertTrue(shortened.endsWith("…"));
     }
 }

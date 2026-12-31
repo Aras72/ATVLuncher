@@ -1,0 +1,88 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Dark-glass prompt dialog: title, note, one rounded input and the action buttons. The input takes focus
+     first; Down leaves it for the buttons (see CustomizeActivity) so a remote never gets stuck in the field. -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/panel"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:orientation="vertical"
+    android:background="@drawable/dialog_panel_bg"
+    android:paddingStart="26dp"
+    android:paddingEnd="26dp"
+    android:paddingTop="24dp"
+    android:paddingBottom="22dp"
+    android:elevation="12dp">
+
+    <TextView
+        android:id="@+id/title"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:singleLine="true"
+        android:ellipsize="end"
+        android:textColor="#FFFFFFFF"
+        android:textSize="21sp"
+        android:fontFamily="@font/vazirmatn_bold"
+        android:letterSpacing="-0.01" />
+
+    <TextView
+        android:id="@+id/message"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="8dp"
+        android:textColor="#B8FFFFFF"
+        android:textSize="14sp"
+        android:lineSpacingExtra="3sp"
+        android:fontFamily="@font/vazirmatn_regular" />
+
+    <EditText
+        android:id="@+id/input"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="16dp"
+        android:background="@drawable/settings_input_bg"
+        android:paddingStart="16dp"
+        android:paddingEnd="16dp"
+        android:paddingTop="14dp"
+        android:paddingBottom="14dp"
+        android:textColor="#FFFFFFFF"
+        android:textColorHint="#66FFFFFF"
+        android:textSize="16.5sp"
+        android:fontFamily="@font/vazirmatn_regular"
+        android:singleLine="true"
+        android:imeOptions="actionDone"
+        android:importantForAutofill="no" />
+
+    <TextView
+        android:id="@+id/error"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="8dp"
+        android:textColor="#FFFF9AA0"
+        android:textSize="13.5sp"
+        android:fontFamily="@font/vazirmatn_regular"
+        android:visibility="gone" />
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="18dp"
+        android:orientation="horizontal"
+        android:gravity="end|center_vertical">
+
+        <TextView
+            android:id="@+id/btnNeutral"
+            style="@style/DialogButton"
+            android:visibility="gone" />
+
+        <TextView
+            android:id="@+id/btnNegative"
+            style="@style/DialogButton"
+            android:layout_marginStart="10dp"
+            android:text="@android:string/cancel" />
+
+        <TextView
+            android:id="@+id/btnPositive"
+            style="@style/DialogButtonPrimary"
+            android:layout_marginStart="10dp" />
+    </LinearLayout>
+</LinearLayout>
