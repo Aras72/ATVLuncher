@@ -21,6 +21,9 @@
          list (ServiceRepair). Granted with pm grant by build-and-install when a helper is enabled. -->
     <uses-permission android:name="android.permission.WRITE_SECURE_SETTINGS"
         tools:ignore="ProtectedPermissions" />
+    <!-- In-app updates (AppUpdater): lets the launcher install the signed APK it downloaded from GitHub Releases.
+         Android 8+ also asks the user to allow it in Settings > Install unknown apps on first use. -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <!-- Only so Hisense's Launch Management can list the launcher (BootListing below); nothing runs at boot. -->
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <!-- YaOS (Yandex TV OS): HDMI, AV and the tuner all play in com.yandex.tv.live, whose activities require
@@ -280,6 +283,12 @@
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
             </intent-filter>
         </receiver>
+
+        <!-- Result of AppUpdater's PackageInstaller session. Not exported: reached only through the explicit
+             PendingIntent AppUpdater creates (FLAG_MUTABLE, as PackageInstaller fills in the status). -->
+        <receiver
+            android:name=".UpdateInstallReceiver"
+            android:exported="false" />
 
         <service
             android:name=".InputKeyService"

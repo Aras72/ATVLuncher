@@ -162,4 +162,28 @@
     <string name="weather_place">پردیس</string>
     <string name="customize_title">تنظیمات پس‌زمینه، آب‌وهوا، اسکرین‌سیور و ردیف‌ها</string>
     <string name="clock_format_24">24-hour</string>
+    <!-- بررسی به‌روزرسانی در برنامه (AppUpdater) -->
+    <string name="check_updates">بررسی به‌روزرسانی</string>
+    <string name="update_checking">در حال بررسی به‌روزرسانی…</string>
+    <string name="update_ok">باشه</string>
+    <string name="update_close">بستن</string>
+    <string name="update_up_to_date_title">به‌روزرسانی</string>
+    <string name="update_up_to_date">آخرین نسخه نصب است (نسخهٔ %1$s).</string>
+    <string name="update_available_title">نسخهٔ %1$s در دسترس است</string>
+    <string name="update_available_body">نسخهٔ نصب‌شده: %1$s\nنسخهٔ تازه: %2$s\n\n%3$s</string>
+    <string name="update_notes_empty">تغییرات این نسخه در صفحهٔ انتشار گیت‌هاب آمده است.</string>
+    <string name="update_download_install">دانلود و نصب</string>
+    <string name="update_check_failed_title">بررسی به‌روزرسانی ناموفق بود</string>
+    <string name="update_check_failed">ارتباط با سرور برقرار نشد. اتصال اینترنت را بررسی کنید و دوباره تلاش کنید.</string>
+    <string name="update_download_started">در حال دانلود به‌روزرسانی…</string>
+    <string name="update_downloading">در حال دانلود… %1$s٪</string>
+    <string name="update_download_failed_title">دانلود ناموفق بود</string>
+    <string name="update_download_failed">دانلود به‌روزرسانی کامل نشد. اتصال اینترنت را بررسی کنید و دوباره تلاش کنید.</string>
+    <string name="update_checksum_failed">فایل دانلودشده معتبر نیست (هش SHA-256 مطابقت ندارد).</string>
+    <string name="update_allow_unknown_title">اجازهٔ نصب لازم است</string>
+    <string name="update_allow_unknown_body">برای نصب به‌روزرسانی، در صفحهٔ بعد گزینهٔ «نصب برنامه‌های ناشناس» را برای همین برنامه روشن کنید و برگردید.</string>
+    <string name="update_open_settings">باز کردن تنظیمات</string>
+    <string name="update_install_failed_title">نصب ناموفق بود</string>
+    <string name="update_install_failed">نصب به‌روزرسانی انجام نشد. دوباره تلاش کنید.</string>
+    <string name="update_install_success">به‌روزرسانی نصب شد</string>
 </resources>

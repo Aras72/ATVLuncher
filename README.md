@@ -19,6 +19,7 @@
 - پشتیبانی از برنامه‌های موبایل
 - منوی کنترل برنامه‌ها: افزودن به داک، Move، حذف از صفحه هوم و اطلاعات برنامه
 - صفحه تنظیمات فارسی‌پسند و کوتاه برای پس‌زمینه، شهر، ردیف‌ها و کانال‌های یوتیوب
+- به‌روزرسانی در برنامه: نگه‌داشتن OK روی دکمهٔ تنظیمات ← «بررسی به‌روزرسانی»؛ نسخهٔ تازه را از GitHub Releases می‌گیرد، SHA-256 آن را بررسی می‌کند و APK امضاشده را بدون مرورگر نصب می‌کند
 - سرویس دکمه Home و دکمه تنظیمات از طریق دسترس‌پذیری
 
 ## شخصی‌سازی‌های پیش‌فرض
@@ -43,6 +44,12 @@ cd launcher
 ```text
 app/build/outputs/apk/release/app-release.apk
 ```
+
+### امضای انتشار
+
+نسخه‌های رسمی با کلید دائمی ATVLuncher (`CN=ATVLuncher, O=Aras72, C=IR`، RSA 4096) امضا می‌شوند تا نسخه‌های بعدی بتوانند روی نسخهٔ نصب‌شده به‌روزرسانی شوند. اثر انگشت SHA-256 گواهی کلید: `9D:82:9F:BC:64:26:9C:93:01:19:A3:38:C3:A5:66:F8:26:EA:BA:D2:9A:9D:C1:76:B4:66:DF:D1:E7:B2:A0:18`.
+
+گردش‌کار `.github/workflows/release.yml` هنگام push برچسب `v*` این کار را انجام می‌دهد: تست‌ها را اجرا می‌کند، APK را با کلید می‌سازد، امضا را با `apksigner` بررسی می‌کند و `ATVLuncher-v<نسخه>.apk`، فایل `.sha256` و `latest.json` را در GitHub Release می‌گذارد. کلید از Secretهای مخزن (`KEYSTORE_BASE64`، `KEYSTORE_PASSWORD`، `KEY_ALIAS`، `KEY_PASSWORD`) خوانده می‌شود. ساخت محلی بدون این متغیرها با کلید debug امضا می‌شود؛ برای ساخت امضاشدهٔ محلی، متغیرهای `KEYSTORE_FILE`، `KEYSTORE_PASSWORD`، `KEY_ALIAS` و `KEY_PASSWORD` را تنظیم کنید.
 
 ### نصب دستی با adb
 
@@ -94,7 +101,7 @@ cd launcher
 ./gradlew testReleaseUnitTest
 ```
 
-- گردش‌کار GitHub Actions در `.github/workflows/ci.yml` روی برنچ `master` تست‌های واحد، lint و build نسخهٔ release را اجرا می‌کند.
+- گردش‌کار GitHub Actions در `.github/workflows/ci.yml` روی برنچ `master` دستور `./gradlew --no-daemon testReleaseUnitTest assembleRelease` را اجرا می‌کند (تست‌های واحد و build نسخهٔ release) و همین دستور با کلید دائمی در گردش‌کار `.github/workflows/release.yml` هنگام انتشار برچسب `v*` هم اجرا می‌شود.
 - نسخهٔ نهایی روی تلویزیون واقعی نصب و تست شده است: سرویس دکمه Home، منوها، جابه‌جایی برنامه‌ها، صفحه تنظیمات، پس‌زمینه و اسکرین‌سیور.
 
 ## ساختار پروژه
@@ -104,6 +111,7 @@ cd launcher
 - `launcher/docs/home.png`: تصویر صفحهٔ Home در همین راهنما
 - `tools/`: فقط ابزارهای لازم برای اسکریپت‌های نصب (`tv.py`، `b64push.py`، `requirements.txt`)
 - `.github/workflows/ci.yml`: تست و build روی GitHub Actions
+- `.github/workflows/release.yml`: ساخت امضاشده و انتشار GitHub Release برای برچسب‌های `v*`
 
 ## مقایسه با لانچر پیش‌فرض گوگل
 

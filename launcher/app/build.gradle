@@ -15,8 +15,8 @@ android {
         applicationId providers.gradleProperty('launcherApplicationId').getOrElse('com.gathin.tvhome')
         minSdk 26
         targetSdk 34
-        versionCode 17
-        versionName '3.8'
+        versionCode 18
+        versionName '3.9'
         // BOOT_LISTING=1 (build-and-install): builds BootListing enabled, for Hisense's Launch Management (#3304).
         manifestPlaceholders = [
             bootListing: providers.gradleProperty('bootListing').getOrElse('false'),
@@ -28,14 +28,36 @@ android {
         ]
     }
 
+    // The permanent ATVLuncher release key. CI (release.yml) decodes the KEYSTORE_BASE64 secret to a
+    // temporary file and passes its path and passwords in these environment variables; a local build
+    // without them falls back to the debug key so assembleRelease still works.
+    def releaseKeystore = System.getenv('KEYSTORE_FILE')
+    def releaseKeystorePassword = System.getenv('KEYSTORE_PASSWORD')
+    def releaseKeyAlias = System.getenv('KEY_ALIAS')
+    def releaseKeyPassword = System.getenv('KEY_PASSWORD')
+    def releaseSigningReady = releaseKeystore && releaseKeystorePassword && releaseKeyAlias && releaseKeyPassword
+
+    signingConfigs {
+        release {
+            if (releaseSigningReady) {
+                storeFile file(releaseKeystore)
+                storePassword releaseKeystorePassword
+                keyAlias releaseKeyAlias
+                keyPassword releaseKeyPassword
+            }
+        }
+    }
+
     buildTypes {
         release {
             // R8 strips and optimises the code (AndroidX included): smaller APK, faster start on a slow TV CPU.
             minifyEnabled true
             shrinkResources true
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
-            // Sideloaded over ADB, never published: sign with the debug key so it installs over a debug build.
-            signingConfig signingConfigs.debug
+            // Official releases use the permanent key: the same signature on every update, so the in-app
+            // updater installs over the previous version. Local builds without the key variables keep the
+            // debug key so assembleRelease still works when sideloading over ADB.
+            signingConfig releaseSigningReady ? signingConfigs.release : signingConfigs.debug
         }
     }
 
@@ -58,4 +80,6 @@ dependencies {
     implementation 'androidx.dynamicanimation:dynamicanimation:1.0.0'
     // Test only (never in the APK): plain JVM tests for the module card validators, src/test.
     testImplementation 'junit:junit:4.13.2'
+    // Test only: a real org.json for AppUpdaterTest (the android.jar one is a stub on the JVM).
+    testImplementation 'org.json:json:20240303'
 }
