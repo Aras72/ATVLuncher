@@ -182,7 +182,7 @@ public class CustomizeActivity extends Activity {
                         CustomizePrefs.sourceValue(CustomizePrefs.moviesSource(this), "IMDb"), true,
                         v -> showSourceDialog(CustomizePrefs.ROW_MOVIES), null);
             } else if (CustomizePrefs.ROW_MATCHES.equals(id)) {
-                addRow("row_src_matches", "Football 360 source",
+                addRow("row_src_matches", "Football source",
                         CustomizePrefs.sourceValue(CustomizePrefs.matchesSource(this), "Football 360"), true,
                         v -> showSourceDialog(CustomizePrefs.ROW_MATCHES), null);
             }
@@ -814,7 +814,7 @@ public class CustomizeActivity extends Activity {
         final String defaultUrl = movies ? RowFeed.IMDB_DEFAULT_SOURCE : RowFeed.FOOTBALL_DEFAULT_SOURCE;
         final String key = movies ? "row_src_movies" : "row_src_matches";
         showGlassInputDialog(
-                movies ? "Movies source" : "Football 360 source",
+                movies ? "Movies source" : "Football source",
                 "Leave empty for the built-in " + defaultLabel + " source (" + defaultUrl + "). "
                         + "Or enter a website, an RSS/Atom feed link or a JSON feed link. A plain website opens as a link.",
                 current,

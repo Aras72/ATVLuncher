@@ -143,8 +143,8 @@ final class CustomizePrefs {
 
     static String rowName(String id) {
         if (ROW_PHONE.equals(id)) return "Phone Apps";
-        if (ROW_MOVIES.equals(id)) return "IMDb Movies";
-        if (ROW_MATCHES.equals(id)) return "Football 360";
+        if (ROW_MOVIES.equals(id)) return "Movies";
+        if (ROW_MATCHES.equals(id)) return "Football";
         if (ROW_YOUTUBE.equals(id)) return "YouTube";
         return "TV Apps";
     }

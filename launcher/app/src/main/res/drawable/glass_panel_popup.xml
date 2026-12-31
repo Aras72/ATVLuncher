@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The compact dark frosted slab behind the dropdown menus under the top bar (Inputs, Settings, tile menus,
+     quick settings, app library): the warm charcoal glass of glass_panel, with a tighter corner so the menu
+     stays sleeker than the pills it hangs from. Full-size panels keep glass_panel. -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item>
+        <shape android:shape="rectangle">
+            <gradient android:angle="270" android:startColor="#F725262C" android:endColor="#F2141418" />
+            <stroke android:width="0.75dp" android:color="#30FFFFFF" />
+            <corners android:radius="13dp" />
+        </shape>
+    </item>
+</layer-list>

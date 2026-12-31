@@ -24,6 +24,7 @@ import android.graphics.LinearGradient;
 import android.graphics.Paint;
 import android.graphics.RadialGradient;
 import android.graphics.Rect;
+import android.graphics.RectF;
 import android.graphics.Shader;
 import android.graphics.drawable.BitmapDrawable;
 import android.graphics.drawable.ColorDrawable;
@@ -260,27 +261,32 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
     private Drawable.ConstantState vpnPlainBackground;
     private ColorStateList vpnPlainInk;
     private SpringAnimation springX, springY;
+    /** Where the glass slab is heading, in root coordinates (its translation with layout at 0,0). */
     private float glassTargetX, glassTargetY;
-    // How far the grid has scrolled the glass. springY works without it, in grid content space, so a
-    // scroll moves the glass in lockstep with its tile instead of becoming a moving spring target.
-    private float glassScrollShift;
-    /** The same for springX, when single_row scrolls the grid sideways. */
-    private float glassScrollShiftX;
-    private int glassCardW;   // width of the tile the glass was last fitted to
+    /** The view the glass slab is fitted around: a dock / grid tile or a card of the shelves below the dock. */
+    private View glassAnchor;
+    /** Focus zoom the anchor is drawn with while focused (grid tiles zoom, shelf cards do not). */
+    private float glassAnchorScale = 1f;
+    /** How far focus lifts the anchor (negative px), 0 when nothing lifts it. */
+    private float glassAnchorLift;
+    /** Corner radius (px) the slab is fitted with: the anchor's own corner radius at its focus scale. */
+    private float glassAnchorRadius;
     /**
-     * The focused tile's rect in root coordinates as {@link #onTileFocused} last fitted the glass to it. The size
-     * alone cannot say whether the glass is on its tile: a cold start can run onTileFocused once the tile has its
-     * final width but before the grid has its top padding, which leaves the right size at the old Y.
+     * The anchor's layout rect in root coordinates as the glass was last fitted to it. The size alone cannot say
+     * whether the glass is on its card: a cold start can fit the glass once the tile has its final width but
+     * before the grid has its top padding, which leaves the right size at the old Y.
      */
     private final Rect glassCardRect = new Rect();
     private boolean glassShown;
-    /** Radius (px) the glass slab was last fitted with: grid tiles zoom with focus, shelf cards do not. */
+    /** Radius (px) the glass slab was last drawn with. */
     private float glassRadiusPx;
-    /** The shelf card (below the dock) the highlight is on, its corner radius, and whether it is on a shelf. */
-    private View shelfGlassCard;
-    private float shelfGlassRadius;
+    /** Whether the anchor is a card of the shelves below the dock (the feed scrolls around it). */
     private boolean glassOnShelf;
-    private final Rect tileRect = new Rect();
+    /** Reused measuring buffers: following a scroll allocates nothing. */
+    private final int[] glassLoc = new int[2];
+    private final int[] rootLoc = new int[2];
+    /** The slab's frame in root coordinates as last measured (left, top, right, bottom). */
+    private final RectF glassFrame = new RectF();
     private final Rect revealRect = new Rect();
     // Static so they survive the activity being destroyed while another app is open (low-memory TVs,
     // or Developer options → "Don't keep activities"); they only reset when the process dies.
@@ -524,15 +530,9 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         // (returning to the dock from the shelves scrolled the tile away from a stale highlight).
         homeScroll.setOnScrollChangeListener((v, scrollX, scrollY, oldScrollX, oldScrollY) -> {
             if (glassOnShelf) {
-                // On a shelf card: move the highlight in lockstep with the feed, like the grid's own scroll
-                // listener does for its tiles (no spring chase, no allocation per scroll step).
-                int dy = scrollY - oldScrollY;
-                if (glassShown && dy != 0) {
-                    glassTargetY -= dy;
-                    glassScrollShift -= dy;
-                    glass.setTranslationY(glass.getTranslationY() - dy);
-                    glassCardRect.offset(0, -dy);
-                }
+                // On a shelf card: re-measure the card and snap the slab onto it, so it stays glued to the
+                // card in lockstep with the feed (no spring chase, no allocation per scroll step).
+                if (glassShown) applyGlassAnchor(false);
                 return;
             }
             refitGlass();
@@ -877,16 +877,9 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         grid.addOnScrollListener(new RecyclerView.OnScrollListener() {
             @Override
             public void onScrolled(@NonNull RecyclerView rv, int dx, int dy) {
-                if (!glassShown) return;
-                glassTargetY -= dy;
-                glassScrollShift -= dy;
-                glass.setTranslationY(glass.getTranslationY() - dy);
-                // single_row scrolls sideways: the same bookkeeping on the other axis.
-                if (dx != 0) {
-                    glassTargetX -= dx;
-                    glassScrollShiftX -= dx;
-                    glass.setTranslationX(glass.getTranslationX() - dx);
-                }
+                // Re-measure the focused tile and snap onto it in lockstep (dx covers single_row scrolling).
+                if (!glassShown || glassOnShelf || (dx == 0 && dy == 0)) return;
+                applyGlassAnchor(false);
             }
         });
 
@@ -906,27 +899,27 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
             });
         }
 
-        // Liquid feel: soft springs on the highlight's position.
-        springX = new SpringAnimation(glass, new FloatPropertyCompat<View>("glassContentX") {
+        // Liquid feel: soft springs on the highlight's position (its translation in root coordinates).
+        springX = new SpringAnimation(glass, new FloatPropertyCompat<View>("glassX") {
             @Override
             public float getValue(View v) {
-                return v.getTranslationX() - glassScrollShiftX;
+                return v.getTranslationX();
             }
 
             @Override
             public void setValue(View v, float value) {
-                v.setTranslationX(value + glassScrollShiftX);
+                v.setTranslationX(value);
             }
         });
-        springY = new SpringAnimation(glass, new FloatPropertyCompat<View>("glassContentY") {
+        springY = new SpringAnimation(glass, new FloatPropertyCompat<View>("glassY") {
             @Override
             public float getValue(View v) {
-                return v.getTranslationY() - glassScrollShift;
+                return v.getTranslationY();
             }
 
             @Override
             public void setValue(View v, float value) {
-                v.setTranslationY(value + glassScrollShift);
+                v.setTranslationY(value);
             }
         });
         for (SpringAnimation s : new SpringAnimation[]{springX, springY}) {
@@ -2068,7 +2061,6 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         lastFocused = position;
         lastFocusedKey = adapter.keyAt(position);
         glassOnShelf = false;
-        shelfGlassCard = null;
         // Focus restored before the first layout (cold start): the tile has no size yet, and the glass
         // would be sized to 2*pad. Run again once the tile is laid out.
         if (card.getWidth() == 0) {
@@ -2080,8 +2072,13 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         // advanced_effects lifts a focused grid tile by 4dp and the glass follows it; dock tiles stay put (#2135).
         boolean lifted = advancedEffects && !DockSlots.inDockRow(dockRow, singleRow, position, COLUMNS);
         float scale = adapter.focusScale();
-        // GlassView draws its slab inset by pad, i.e. exactly over the zoomed tile: same corners as the tile.
-        applyGlassTo(card, AppAdapter.cornerRadius(card.getWidth(), density) * scale, lifted);
+        // The slab wraps the tile at the zoom it is drawn with while focused (focusScale), corners included:
+        // a focused dock / grid tile is focusScale times its layout size, not its layout size.
+        glassAnchor = card;
+        glassAnchorScale = scale;
+        glassAnchorLift = lifted ? -4f * density : 0f;
+        glassAnchorRadius = AppAdapter.cornerRadius(card.getWidth(), density) * scale;
+        applyGlassAnchor(true);
         Rect r = glassCardRect;
         float pad = 6f * density;        // matches GlassView's glow inset
         // Cinematic shelf: the highlight glows in the dock app's colour, plain white in the grid (and on the dock with
@@ -2117,33 +2114,56 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
     }
 
     /**
-     * Fits the floating glass slab (plus its glow inset) over a card and lets the two springs glide it there.
-     * Shared by the dock / grid tiles (card is the tile, which zooms with focus) and the shelf cards below
-     * the dock (a TV tile, a square phone icon, a poster or wide feed card, or a match card; none of them zoom).
-     * Only the view's layout size, corner radius and translation change, so the GPU moves its cached layer.
+     * Measures the glass slab for {@link #glassAnchor}: the anchor's layout rect in root coordinates goes into
+     * {@link #glassCardRect}, the slab's frame (anchor at its focus scale plus the glow inset) into
+     * {@link #glassFrame}. False when there is no anchor with a size.
+     *
+     * <p>Measured from the anchor's real window location every time, never from accumulated scroll deltas:
+     * getLocationInWindow accounts for every ScrollView, HorizontalScrollView and RecyclerView scroll and all
+     * padding on the way. Undoing the anchor's own zoom (about its centre) and translation gives its layout
+     * centre, so the slab's target never chases the anchor's focus zoom or lift animation.
      */
-    private void applyGlassTo(View card, float radiusPx, boolean lifted) {
-        // Card rect in root coordinates, using layout positions (ignores the scale animation).
-        Rect r = tileRect;
-        r.set(0, 0, card.getWidth(), card.getHeight());
-        root.offsetDescendantRectToMyCoords(card, r);
+    private boolean measureGlass() {
+        View card = glassAnchor;
+        if (card == null || root == null || glass == null) return false;
+        int cw = card.getWidth(), ch = card.getHeight();
+        if (cw <= 0 || ch <= 0) return false;
+        card.getLocationInWindow(glassLoc);
+        root.getLocationInWindow(rootLoc);
+        float cx = GlassFit.centerX(glassLoc[0], rootLoc[0], cw, card.getTranslationX(), card.getScaleX());
+        float cy = GlassFit.centerY(glassLoc[1], rootLoc[1], ch, card.getTranslationY(), card.getScaleY());
+        float layoutLeft = cx - cw / 2f, layoutTop = cy - ch / 2f;
+        glassCardRect.set(Math.round(layoutLeft), Math.round(layoutTop),
+                Math.round(layoutLeft) + cw, Math.round(layoutTop) + ch);
         float pad = 6f * density;        // matches GlassView's glow inset
-        float w = card.getWidth() + 2 * pad;
-        float h = card.getHeight() + 2 * pad;
-        float x = r.exactCenterX() - w / 2f;
-        float y = r.exactCenterY() - h / 2f - (lifted ? 4f * density : 0f);
+        float slabW = GlassFit.width(cw, glassAnchorScale, pad);
+        float slabH = GlassFit.height(ch, glassAnchorScale, pad);
+        float slabLeft = GlassFit.left(cx, cw, glassAnchorScale, pad);
+        float slabTop = GlassFit.top(cy, ch, glassAnchorScale, glassAnchorLift, pad);
+        glassFrame.set(slabLeft, slabTop, slabLeft + slabW, slabTop + slabH);
+        return true;
+    }
 
+    /**
+     * Fits the floating glass slab (plus its glow inset) around {@link #glassAnchor}: the view's layout size,
+     * corner radius and translation change, so the GPU moves its cached layer. Shared by the dock / grid tiles
+     * (they zoom with focus) and the shelf cards below the dock (a TV tile, a square phone icon, a poster or
+     * wide feed card, or a match card; none of them zoom).
+     *
+     * @param glide true to let the springs glide to the new frame (focus moves), false to snap onto it (scroll follow)
+     */
+    private void applyGlassAnchor(boolean glide) {
+        if (!measureGlass()) return;
+        int w = Math.round(glassFrame.width()), h = Math.round(glassFrame.height());
         ViewGroup.LayoutParams lp = glass.getLayoutParams();
-        if (lp.width != (int) w || lp.height != (int) h || card.getWidth() != glassCardW
-                || Math.abs(radiusPx - glassRadiusPx) > 0.5f) {
-            lp.width = (int) w;
-            lp.height = (int) h;
+        if (lp.width != w || lp.height != h || Math.abs(glassAnchorRadius - glassRadiusPx) > 0.5f) {
+            lp.width = w;
+            lp.height = h;
             glass.setLayoutParams(lp);
-            glass.setRadius(radiusPx);
-            glassRadiusPx = radiusPx;
+            glass.setRadius(glassAnchorRadius);
+            glassRadiusPx = glassAnchorRadius;
         }
-        glassCardW = card.getWidth();
-        glassCardRect.set(r);
+        float x = glassFrame.left, y = glassFrame.top;
         glassTargetX = x;
         glassTargetY = y;
         if (!glassShown) {
@@ -2154,21 +2174,33 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
             if (animations && !reducedMotion) glass.animate().alpha(1f).setDuration(180).start();
             else glass.setAlpha(1f);
             glassShown = true;
-        } else if (!animations) {
+        } else if (!animations || !glide) {
+            // Scroll follow: snap onto the freshly measured frame so the slab stays glued to its card.
             springX.cancel();
             springY.cancel();
             glass.setTranslationX(x);
             glass.setTranslationY(y);
         } else {
-            springX.animateToFinalPosition(x - glassScrollShiftX);
-            springY.animateToFinalPosition(y - glassScrollShift);
+            springX.animateToFinalPosition(x);
+            springY.animateToFinalPosition(y);
         }
+    }
+
+    /** True when the slab's size, radius or target no longer matches a fresh measurement of the anchor. */
+    private boolean glassNeedsRefit() {
+        if (!glassShown) return true;
+        if (!measureGlass()) return false;
+        int w = Math.round(glassFrame.width()), h = Math.round(glassFrame.height());
+        return glass.getWidth() != w || glass.getHeight() != h
+                || Math.abs(glassAnchorRadius - glassRadiusPx) > 0.5f
+                || Math.round(glassFrame.left) != Math.round(glassTargetX)
+                || Math.round(glassFrame.top) != Math.round(glassTargetY);
     }
 
     /**
      * A card of the shelves below the dock (TV app, phone app icon, movie, match, YouTube video) gained focus:
-     * the same glass highlight that glides between dock tiles glides onto it, with the same spring and glow.
-     * Called by Shelves from each card's focus listener.
+     * the same glass highlight that glides between dock tiles glides onto it, with the same spring and glow,
+     * sized to the card itself (shelf cards do not zoom with focus). Called by Shelves from each card's focus listener.
      */
     void onShelfCardFocused(View card, float radiusPx) {
         if (card == null) return;
@@ -2178,9 +2210,11 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
             });
             return;
         }
-        shelfGlassCard = card;
-        shelfGlassRadius = radiusPx;
         glassOnShelf = true;
+        glassAnchor = card;
+        glassAnchorScale = 1f;
+        glassAnchorLift = 0f;
+        glassAnchorRadius = radiusPx;
         // Plain white glass, like the dock in the grid; a festival keeps its warm accent on every card.
         if (festive) {
             if (glassAccent != festival.accentColor()) {
@@ -2191,67 +2225,34 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
             glassAccent = 0;
             glass.setAccent(0);
         }
-        applyGlassTo(card, radiusPx, false);
+        applyGlassAnchor(true);
     }
 
     /**
-     * A sideways shelf row scrolled (bringing the focused card into view): keep the glass glued to its card
-     * in lockstep with the scroll and re-aim the springs in content space, exactly like the feed's scroll.
+     * A sideways shelf row scrolled (bringing the focused card into view): re-measure the card and snap the
+     * slab onto it, so it stays glued in lockstep with the row instead of chasing it with the spring.
      */
     void onShelfRowScrolled() {
-        if (!glassOnShelf || shelfGlassCard == null || !shelfGlassCard.isFocused() || shelfGlassCard.getWidth() <= 0) return;
-        Rect r = tileRect;
-        r.set(0, 0, shelfGlassCard.getWidth(), shelfGlassCard.getHeight());
-        root.offsetDescendantRectToMyCoords(shelfGlassCard, r);
-        if (glassCardRect.equals(r)) return;
-        float dx = r.left - glassCardRect.left;
-        float dy = r.top - glassCardRect.top;
-        glassCardRect.set(r);
-        glassTargetX += dx;
-        glassTargetY += dy;
-        glass.setTranslationX(glass.getTranslationX() + dx);
-        if (dy != 0f) glass.setTranslationY(glass.getTranslationY() + dy);
-        if (animations && glassShown) {
-            springX.animateToFinalPosition(glassTargetX - glassScrollShiftX);
-            springY.animateToFinalPosition(glassTargetY - glassScrollShift);
-        }
+        if (!glassOnShelf || glassAnchor == null || !glassAnchor.isFocused() || glassAnchor.getWidth() <= 0) return;
+        applyGlassAnchor(false);
     }
 
     /** Refits the glass to the focused holder once the grid layout and tile dimensions settle. */
     private void refitGlass() {
         if (isDestroyed() || adapter == null || glass == null || adapter.appCount() == 0 || libraryFocusPending) return;
         if (glassOnShelf) {
-            View card = shelfGlassCard;
+            View card = glassAnchor;
             if (card == null || !card.isFocused() || card.getWidth() <= 0) return;
-            float pad = 6f * density;
-            int w = (int) (card.getWidth() + 2 * pad);
-            int h = (int) (card.getHeight() + 2 * pad);
-            Rect r = tileRect;
-            r.set(0, 0, card.getWidth(), card.getHeight());
-            root.offsetDescendantRectToMyCoords(card, r);
-            if (!glassShown || card.getWidth() != glassCardW || glass.getWidth() != w
-                    || glass.getHeight() != h || !glassCardRect.equals(r)) {
-                applyGlassTo(card, shelfGlassRadius, false);
-            }
+            if (glassNeedsRefit()) applyGlassAnchor(false);
             return;
         }
         int pos = Math.max(0, Math.min(lastFocused, adapter.appCount() - 1));
         RecyclerView.ViewHolder vh = grid.findViewHolderForAdapterPosition(pos);
         View card = vh == null ? null : vh.itemView.findViewById(R.id.card);
         if (card == null || card.getWidth() <= 0 || !card.isFocused()) return;
-        float pad = 6f * density;
-        float scale = adapter.focusScale();
-        int w = (int) (card.getWidth() * scale + 2 * pad);
-        int h = (int) (card.getHeight() * scale + 2 * pad);
         // The tile's rect, not only its width: the grid's top padding lands after the tile has its width, so a
         // cold start can leave the glass at the right size and the wrong place. Comparing the rect catches that.
-        Rect r = tileRect;
-        r.set(0, 0, card.getWidth(), card.getHeight());
-        root.offsetDescendantRectToMyCoords(card, r);
-        if (!glassShown || card.getWidth() != glassCardW || glass.getWidth() != w || glass.getHeight() != h
-                || !glassCardRect.equals(r)) {
-            onTileFocused(pos, card);
-        }
+        if (glassAnchor != card || glassNeedsRefit()) onTileFocused(pos, card);
     }
 
     // ---- top shelf -------------------------------------------------------------------------------
@@ -2587,7 +2588,10 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
 
     private void hideGlass() {
         glassOnShelf = false;
-        shelfGlassCard = null;
+        glassAnchor = null;
+        // A glide still running would keep writing the hidden slab's translation.
+        if (springX != null) springX.cancel();
+        if (springY != null) springY.cancel();
         if (!glassShown) return;
         glassShown = false;
         glass.animate().cancel();
@@ -3180,39 +3184,15 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
 
     private void updateGreeting() {
         int hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY);
-        int res;
-        // Locale-specific day parts (app language on Android 13+).
-        // Indonesian: Pagi 00-10, Siang 10-15, Sore 15-18, Malam 18-24.
-        // Spain (es-ES) and Catalan: "Buenas tardes" into the evening; "Buenas noches" from 21.
-        // Latin American Spanish (es-MX, es-AR, …) keeps the default hours: evening strings are also
-        // «Buenas noches», and there «Buenas noches» from ~17 matches local use better than Spain's 21.
+        // Locale-specific day parts (app language on Android 13+); see Greeting for each language's hours.
         Locale locale = getResources().getConfiguration().getLocales().get(0);
-        String lang = locale.getLanguage();
-        String country = locale.getCountry();
-        if ("in".equals(lang) || "id".equals(lang)) {
-            if (hour < 10) res = R.string.good_morning;
-            else if (hour < 15) res = R.string.good_afternoon;
-            else if (hour < 18) res = R.string.good_evening;
-            else res = R.string.good_night;
-        } else if (("es".equals(lang) && "ES".equals(country)) || "ca".equals(lang)) {
-            if (hour < 6) res = R.string.good_night;
-            else if (hour < 12) res = R.string.good_morning;
-            else if (hour < 21) res = R.string.good_afternoon;
-            else res = R.string.good_night;
-        } else if ("da".equals(lang)) {
-            // Danish day parts: "Godmorgen" until 11, then "God formiddag" to noon.
-            if (hour < 5) res = R.string.good_night;
-            else if (hour < 11) res = R.string.good_morning;
-            else if (hour < 12) res = R.string.good_forenoon;
-            else if (hour < 18) res = R.string.good_afternoon;
-            else if (hour < 22) res = R.string.good_evening;
-            else res = R.string.good_night;
-        } else {
-            if (hour < 5) res = R.string.good_night;
-            else if (hour < 12) res = R.string.good_morning;
-            else if (hour < 17) res = R.string.good_afternoon;
-            else if (hour < 22) res = R.string.good_evening;
-            else res = R.string.good_night;
+        int res;
+        switch (Greeting.dayPart(hour, locale.getLanguage(), locale.getCountry())) {
+            case Greeting.MORNING: res = R.string.good_morning; break;
+            case Greeting.FORENOON: res = R.string.good_forenoon; break;
+            case Greeting.AFTERNOON: res = R.string.good_afternoon; break;
+            case Greeting.EVENING: res = R.string.good_evening; break;
+            default: res = R.string.good_night; break;
         }
         String festiveGreeting = festive ? festival.greetingText(getResources()) : "";
         if (!festiveGreeting.isEmpty()) {
@@ -3932,7 +3912,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         LinearLayout rows = panel.findViewById(R.id.rows);
 
         // Compact: as wide as the Inputs pill (a touch wider so "HDMI 1" fits), hanging right below it.
-        int width = Math.max(anchor.getWidth(), (int) (150 * density));
+        int width = Math.max(anchor.getWidth(), (int) (118 * density));
         final PopupWindow popup = glassPopup(panel, width);
 
         TvInputManager tim = (TvInputManager) getSystemService(TV_INPUT_SERVICE);
@@ -4114,7 +4094,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
 
         // Fit the widest row: TVs that report a status on every port (Sony) would otherwise squeeze the names out.
         panel.measure(View.MeasureSpec.UNSPECIFIED, View.MeasureSpec.UNSPECIFIED);
-        popup.setWidth(Math.max(width, Math.min(panel.getMeasuredWidth(), (int) (360 * density))));
+        popup.setWidth(Math.max(width, Math.min(panel.getMeasuredWidth(), (int) (300 * density))));
 
         int alignment = getResources().getBoolean(R.bool.rtl_menu_bar) != underGear ? Gravity.END : Gravity.START;
         dropIn(popup, panel, anchor, alignment);
@@ -4196,7 +4176,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         View anchor = findViewById(R.id.btnSettings);
         View panel = getLayoutInflater().inflate(R.layout.popup_inputs, root, false);
         LinearLayout rows = panel.findViewById(R.id.rows);
-        PopupWindow popup = glassPopup(panel, (int) (220 * density));
+        PopupWindow popup = glassPopup(panel, (int) (170 * density));
         // Inputs opens its own list once this one has closed.
         if (showInputsMenuRow) addInputRow(rows, popup, R.drawable.ic_input, getString(R.string.inputs), -1, () -> root.post(this::showInputs));
         addInputRow(rows, popup, R.drawable.ic_wifi, getString(R.string.quick_network), -1, this::openNetworkPill);
@@ -4215,7 +4195,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
                     () -> open(systemIntent(Settings.ACTION_SETTINGS)));
         }
         panel.measure(View.MeasureSpec.UNSPECIFIED, View.MeasureSpec.UNSPECIFIED);
-        popup.setWidth(Math.max((int) (220 * density), Math.min(panel.getMeasuredWidth(), (int) (360 * density))));
+        popup.setWidth(Math.max((int) (170 * density), Math.min(panel.getMeasuredWidth(), (int) (300 * density))));
         dropIn(popup, panel, anchor, getResources().getBoolean(R.bool.rtl_menu_bar) ? Gravity.START : Gravity.END);
         rows.getChildAt(0).requestFocus();
     }
@@ -4225,7 +4205,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         View anchor = findViewById(R.id.btnSettings);
         View panel = getLayoutInflater().inflate(R.layout.popup_inputs, root, false);
         LinearLayout rows = panel.findViewById(R.id.rows);
-        PopupWindow popup = glassPopup(panel, (int) (200 * density));
+        PopupWindow popup = glassPopup(panel, (int) (160 * density));
         if (!launcherSettingsButton) addSettingsMenuRow(rows, popup, R.string.launcher_settings, () -> startActivityForResult(
                 new Intent(this, LauncherSettingsActivity.class), LAUNCHER_SETTINGS_REQUEST));
         // Firmware that ships its own settings app next to the AOSP one (Xiaomi China is one): the
@@ -4237,13 +4217,12 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
                 if (vendor != null) open(vendor);
             });
         }
-        if (moduleCards) addSettingsMenuRow(rows, popup, R.string.module_cards, this::showModuleCards);
         if (dockRow) addSettingsMenuRow(rows, popup, R.string.dock_edit, this::startDockEdit);
         addSettingsMenuRow(rows, popup, R.string.reorder, this::toggleReorder);
         // Checks GitHub Releases for a newer signed build, downloads it and installs it (AppUpdater).
         addSettingsMenuRow(rows, popup, R.string.check_updates, () -> AppUpdater.checkForUpdates(this));
         panel.measure(View.MeasureSpec.UNSPECIFIED, View.MeasureSpec.UNSPECIFIED);
-        popup.setWidth(Math.max((int) (200 * density), panel.getMeasuredWidth()));
+        popup.setWidth(Math.max((int) (160 * density), panel.getMeasuredWidth()));
         // Hebrew puts Settings at the left of the header: grow the menu inward from it.
         dropIn(popup, panel, anchor, getResources().getBoolean(R.bool.rtl_menu_bar)
                 ? Gravity.START : Gravity.END);
@@ -4353,7 +4332,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         if (key == null || pkg == null || pkg.equals(getPackageName())) return;
         View panel = getLayoutInflater().inflate(R.layout.popup_inputs, root, false);
         LinearLayout rows = panel.findViewById(R.id.rows);
-        PopupWindow popup = glassPopup(panel, (int) (200 * density));
+        PopupWindow popup = glassPopup(panel, (int) (160 * density));
         if (dockRow && position < adapter.movableCount()) {
             boolean inDock = position < COLUMNS;
             addSettingsMenuRow(rows, popup, inDock ? R.string.tile_replace_in_dock : R.string.tile_add_to_dock,
@@ -4375,7 +4354,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         Intent info = SystemSettings.appInfo(this, pkg);
         if (info != null) addSettingsMenuRow(rows, popup, R.string.library_app_info, () -> open(info));
         panel.measure(View.MeasureSpec.UNSPECIFIED, View.MeasureSpec.UNSPECIFIED);
-        popup.setWidth(Math.max((int) (200 * density), panel.getMeasuredWidth()));
+        popup.setWidth(Math.max((int) (160 * density), panel.getMeasuredWidth()));
         // Dock tiles sit near the bottom of the screen: open the menu above the tile when it would not fit below.
         int[] at = new int[2];
         card.getLocationInWindow(at);
@@ -4399,7 +4378,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         if (reordering || openPopup != null) return;
         View panel = getLayoutInflater().inflate(R.layout.popup_inputs, root, false);
         LinearLayout rows = panel.findViewById(R.id.rows);
-        PopupWindow popup = glassPopup(panel, (int) (200 * density));
+        PopupWindow popup = glassPopup(panel, (int) (160 * density));
         addSettingsMenuRow(rows, popup, R.string.tile_add_to_dock, () -> startDockEditFor(key, false));
         addSettingsMenuRow(rows, popup, R.string.tile_move, onMove);
         if (appLibraryEnabled) addSettingsMenuRow(rows, popup, R.string.library_remove_shortcut, () -> {
@@ -4409,7 +4388,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         Intent info = SystemSettings.appInfo(this, pkg);
         if (info != null) addSettingsMenuRow(rows, popup, R.string.library_app_info, () -> open(info));
         panel.measure(View.MeasureSpec.UNSPECIFIED, View.MeasureSpec.UNSPECIFIED);
-        popup.setWidth(Math.max((int) (200 * density), panel.getMeasuredWidth()));
+        popup.setWidth(Math.max((int) (160 * density), panel.getMeasuredWidth()));
         int[] at = new int[2];
         card.getLocationInWindow(at);
         int gap = (int) (10 * density), height = panel.getMeasuredHeight();

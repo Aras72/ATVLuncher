@@ -1,11 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- A dropdown menu under a top-bar pill (Inputs, Settings, tile menus): a compact glass slab whose rows
+     (item_input.xml) are tighter than the pills, so the menu reads lighter than the button it hangs from. -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/panel"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
     android:orientation="vertical"
-    android:background="@drawable/glass_panel"
-    android:padding="8dp"
+    android:background="@drawable/glass_panel_popup"
+    android:padding="5dp"
     android:elevation="12dp">
 
     <LinearLayout

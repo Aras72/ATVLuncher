@@ -10,6 +10,15 @@ import static org.junit.Assert.assertTrue;
 public class CustomizePrefsTest {
 
     @Test
+    public void rowNamesCallTheRowsMoviesAndFootball() {
+        assertEquals("TV Apps", CustomizePrefs.rowName(CustomizePrefs.ROW_TV));
+        assertEquals("Phone Apps", CustomizePrefs.rowName(CustomizePrefs.ROW_PHONE));
+        assertEquals("Movies", CustomizePrefs.rowName(CustomizePrefs.ROW_MOVIES));
+        assertEquals("Football", CustomizePrefs.rowName(CustomizePrefs.ROW_MATCHES));
+        assertEquals("YouTube", CustomizePrefs.rowName(CustomizePrefs.ROW_YOUTUBE));
+    }
+
+    @Test
     public void oldFourRowOrderGetsMoviesAboveFootball() {
         assertEquals(Arrays.asList("tv", "phone", "movies", "matches", "youtube"),
                 CustomizePrefs.fixRowOrder(Arrays.asList("tv", "phone", "matches", "youtube")));
