@@ -4450,8 +4450,13 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
                 if (vendor != null) open(vendor);
             });
         }
-        if (dockRow) addSettingsMenuRow(rows, popup, R.string.dock_edit, this::startDockEdit);
-        addSettingsMenuRow(rows, popup, R.string.reorder, this::toggleReorder);
+        // Holding OK on a tile already offers Move and the dock actions (onTileLongPress), so these two
+        // rows would only repeat it. They stay for a theme that turned that tile menu off (config.xml
+        // tile_menu), where holding OK on a tile opens App info instead and this popup is the only way in.
+        if (!tileMenuEnabled) {
+            if (dockRow) addSettingsMenuRow(rows, popup, R.string.dock_edit, this::startDockEdit);
+            addSettingsMenuRow(rows, popup, R.string.reorder, this::toggleReorder);
+        }
         // Checks GitHub Releases for a newer signed build, downloads it and installs it (AppUpdater).
         addSettingsMenuRow(rows, popup, R.string.check_updates, () -> AppUpdater.checkForUpdates(this));
         panel.measure(View.MeasureSpec.UNSPECIFIED, View.MeasureSpec.UNSPECIFIED);
