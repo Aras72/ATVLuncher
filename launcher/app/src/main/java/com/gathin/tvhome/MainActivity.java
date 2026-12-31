@@ -253,6 +253,8 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
     private String vpnApp;
     /** vpn_pill: the VPN shown as its own pill (btnVpn) instead of a badge in the network pill. Off with top_menu. */
     private boolean vpnPill;
+    /** True while the network pill (btnWifi) carries the VPN badge (vpn_pill off and a VPN up or down). */
+    private boolean vpnBadgeShown;
     private TextView btnVpn;
     /** The VpnBadge pill state btnVpn shows, so a refresh that changes nothing does not restyle it. */
     private int vpnPillState = VpnBadge.PILL_HIDDEN;
@@ -940,7 +942,16 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         btnWifi.setOnClickListener(v -> openNetworkPill());
         btnVpn.setOnClickListener(v -> openVpnPill());
         btnWifi.setOnLongClickListener(v -> {
+            // While the pill carries the VPN badge, hold OK offers to switch the VPN off (see showVpnMenu).
+            if (vpnBadgeShown) {
+                showVpnMenu();
+                return true;
+            }
             open(systemIntent(Settings.ACTION_WIFI_SETTINGS));
+            return true;
+        });
+        btnVpn.setOnLongClickListener(v -> {
+            showVpnMenu();
             return true;
         });
         launcherSettingsButton = cfg.launcherSettingsButton;
@@ -1402,6 +1413,18 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
      * ones and cards stay off for this process.
      */
     private void reloadTiles() {
+        reloadTiles(true);
+    }
+
+    /**
+     * @param reloadShelves false when the shelf list cannot have changed: the grid expanding or folding for dock
+     *                      editing (dock_only), and the reloads a reorder session makes while the dock is still
+     *                      as it was. The shelves rebuild asynchronously by clearing their container, which in
+     *                      the middle of dock editing (Add to dock on a shelf app, Edit dock) detached the focused
+     *                      shelf card, put the feed's scroll back and stalled the main thread just after the menu
+     *                      closed: the tile the edit had just focused was scrolled away again.
+     */
+    private void reloadTiles(boolean reloadShelves) {
         if (reordering) endReorder();   // an app installed or removed while reordering: keep the order so far
         // Read these before reload(): rebinding can move focus to the first tile and overwrite them.
         final String returnKey = lastFocusedKey;
@@ -1416,7 +1439,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         cards = moduleCards ? CardFeature.run(() -> Cards.discover(this, hiddenApps,
                 () -> Cards.load(Cards.storeFile(this)), leanback), none) : none;
         adapter.reload(cards.isEmpty() ? none : CardFeature.run(() -> Cards.shown(cards), none), leanback);
-        if (homeShelves != null) homeShelves.reloadApps();
+        if (reloadShelves && homeShelves != null) homeShelves.reloadApps();
         lastFocusedKey = returnKey;
         lastFocused = returnSlot;
         packageSequence = currentPackageSequence(packageSequence);
@@ -1720,7 +1743,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         dockedAtStart = adapter.dockFilled();
         for (int i = 0; i < Math.min(dockedAtStart, adapter.movableCount()); i++) dockInSession.add(adapter.keyAt(i));
         adapter.setReordering(true);
-        if (adapter.hasEmptySlots()) reloadTiles();   // every position must hold a tile that can move
+        if (adapter.hasEmptySlots()) reloadTiles(false);   // every position must hold a tile that can move
         reordering = true;
         orderAtStart = adapter.movableKeys();
         glass.setAccent(REORDER_ACCENT);
@@ -1733,12 +1756,12 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         if (reordering) endReorder();
         if (dockOnly && !adapter.isExpanded()) {
             adapter.setDockOnly(false);
-            reloadTiles();
+            reloadTiles(false);   // the shelves do not change while editing; see reloadTiles(boolean)
         }
         if (!beginReorder()) {
             if (dockOnly) {
                 adapter.setDockOnly(true);
-                reloadTiles();
+                reloadTiles(false);
             }
             return;
         }
@@ -1808,12 +1831,18 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         if (reordering) endReorder();
         if (dockOnly && !adapter.isExpanded()) {
             adapter.setDockOnly(false);
-            reloadTiles();
+            reloadTiles(false);   // the shelves do not change while editing; see reloadTiles(boolean)
+        }
+        // A phone app on a shelf is no tile yet: it enters the expanded grid as a Home app (the library's added
+        // set), so Add to dock could actually pick it instead of finding no place for it and cancelling.
+        if (!inDock && adapter.positionOf(key) < 0) {
+            ComponentName component = ComponentName.unflattenFromString(key);
+            if (component != null && LibraryApps.save(this, component.getPackageName(), true)) reloadTiles(false);
         }
         if (!beginReorder()) {
             if (dockOnly) {
                 adapter.setDockOnly(true);
-                reloadTiles();
+                reloadTiles(false);
             }
             return;
         }
@@ -1822,6 +1851,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         int n = adapter.movableCount();
         if (pos < 0) {
             endReorder();
+            Toast.makeText(this, R.string.not_available, Toast.LENGTH_SHORT).show();
         } else if (inDock) {
             dockEditSlot = pos;
             dimOthers();
@@ -2869,6 +2899,11 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         focusTile(Math.max(0, Math.min(lastFocused, adapter.appCount() - 1)));
     }
 
+    /** True while reorder mode (or dock editing) owns the keys: shelf cards must not launch their app then. */
+    boolean editingTiles() {
+        return reordering;
+    }
+
     @Override
     public boolean onTileVerticalKey(int position, int keyCode) {
         int count = adapter.appCount();
@@ -3141,6 +3176,14 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
             else card.requestFocus();
             return;
         }
+        // A reload (the grid expanded for dock editing, a new app) has not been laid out yet: adapter positions
+        // cannot be looked up until the next layout, and the smooth scroll below finished before the tiles existed,
+        // leaving focus wherever it had been (on Add to dock from a shelf: the shelf card, so the dock-edit keys
+        // went to the shelf and OK opened the app there). Wait for the layout, then focus the tile.
+        if (grid.hasPendingAdapterUpdates() || grid.isLayoutRequested()) {
+            focusTileWhenLaidOut(pos);
+            return;
+        }
         // Not laid out yet: scroll there, then focus once the scroll settles.
         if (!animations) {
             grid.scrollToPosition(pos);
@@ -3164,6 +3207,31 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         };
         grid.addOnScrollListener(pendingFocusScroll);
         grid.smoothScrollToPosition(pos);
+    }
+
+    /**
+     * Focuses the tile at pos once the grid has applied a pending adapter change (at most 10 frames). The lookup by
+     * adapter position returns nothing while a data set change is waiting for its layout pass, so the request has to
+     * wait for it instead of taking the smooth-scroll path that only finds stale views.
+     */
+    private void focusTileWhenLaidOut(final int pos) {
+        grid.postOnAnimation(new Runnable() {
+            int frames;
+
+            @Override
+            public void run() {
+                if (isFinishing() || isDestroyed()) return;
+                if ((grid.hasPendingAdapterUpdates() || grid.isLayoutRequested()) && ++frames < 10) {
+                    grid.postOnAnimation(this);
+                    return;
+                }
+                RecyclerView.ViewHolder h = grid.findViewHolderForAdapterPosition(pos);
+                View card = h == null ? null : h.itemView.findViewById(R.id.card);
+                if (card == null) return;
+                if (card.isFocused()) onTileFocused(pos, card);
+                else card.requestFocus();
+            }
+        });
     }
 
     // ---- top bar ---------------------------------------------------------------------------------
@@ -3442,6 +3510,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         // With a VPN app configured, a VPN that is down matters too: show a red "VPN off" capsule then.
         boolean vpnDown = !vpn && online && !vpnApp.isEmpty();
         if (vpnPill) updateVpnPill(vpn);
+        vpnBadgeShown = (vpn || vpnDown) && !vpnPill;
         if ((vpn || vpnDown) && !vpnPill) {
             // Network name, then the green lock-and-VPN (or red "VPN off") capsule drawn in place of the word.
             String badge = getString(vpn ? R.string.vpn : R.string.vpn_off);
@@ -3652,6 +3721,38 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         }
         onLibraryRequested();
         libraryFromVpnPill = true;
+    }
+
+    /**
+     * Hold OK on the Wi-Fi pill while it carries the VPN badge (or on the VPN pill): a one-row menu, "Turn VPN off".
+     * Android does not let one app disconnect another app's VpnService, so that row opens the system's VPN screen
+     * (where the active VPN has its Disconnect) or, where no settings screen handles it, the configured VPN app.
+     */
+    private void showVpnMenu() {
+        View anchor = vpnPill && btnVpn.getVisibility() == View.VISIBLE ? btnVpn : btnWifi;
+        View panel = getLayoutInflater().inflate(R.layout.popup_inputs, root, false);
+        LinearLayout rows = panel.findViewById(R.id.rows);
+        PopupWindow popup = glassPopup(panel, (int) (150 * density));
+        addSettingsMenuRow(rows, popup, R.string.vpn_turn_off, this::openVpnOff);
+        panel.measure(View.MeasureSpec.UNSPECIFIED, View.MeasureSpec.UNSPECIFIED);
+        popup.setWidth(Math.max((int) (150 * density), panel.getMeasuredWidth()));
+        dropIn(popup, panel, anchor, getResources().getBoolean(R.bool.rtl_menu_bar) ? Gravity.START : Gravity.END);
+        rows.getChildAt(0).requestFocus();
+    }
+
+    /** Opens where the VPN is switched off: Android's VPN settings, else the configured VPN app, else the fallback. */
+    private void openVpnOff() {
+        Intent settings = new Intent(Settings.ACTION_VPN_SETTINGS);
+        ResolveInfo resolved = getPackageManager().resolveActivity(settings, PackageManager.MATCH_DEFAULT_ONLY);
+        // Fire OS answers standard actions with a compliance stub that opens nothing (see SystemSettings).
+        boolean handled = resolved != null && resolved.activityInfo != null
+                && !resolved.activityInfo.name.contains("CTSDummy");
+        Intent app = vpnAppIntent();
+        switch (VpnOff.target(handled, app != null)) {
+            case VpnOff.SETTINGS: open(settings); break;
+            case VpnOff.APP: open(app); break;
+            default: open(systemIntent(Settings.ACTION_VPN_SETTINGS)); break;
+        }
     }
 
     /** vpn_pill: the pill outlined in green with a lock while a VPN is up, outlined in red "VPN off" while it is not;

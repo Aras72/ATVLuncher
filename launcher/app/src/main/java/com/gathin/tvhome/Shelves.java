@@ -501,10 +501,13 @@ final class Shelves {
     // ---- building the scrollable content --------------------------------------------------------
 
     private void rebuildRows() {
-        // Moving apps must not jump the feed: keep the scroll offset across the rebuild.
+        // Moving apps must not jump the feed: keep the scroll offset across the rebuild. While Home is editing the
+        // tiles (reorder mode, dock editing) the feed belongs to them: clearing the container must not pull the
+        // scroll back down to where the shelf was or hand focus back to a shelf card.
         View scroll = activity.findViewById(R.id.homeScroll);
-        int scrollY = scroll instanceof ScrollView ? ((ScrollView) scroll).getScrollY() : -1;
-        String keepFocus = focusedKey();
+        final boolean editing = activity.editingTiles();
+        int scrollY = scroll instanceof ScrollView && !editing ? ((ScrollView) scroll).getScrollY() : -1;
+        String keepFocus = editing ? null : focusedKey();
         visualRows.clear();
         tagViews.clear();
         container.removeAllViews();
@@ -688,6 +691,7 @@ final class Shelves {
                         finishMove();
                         return;
                     }
+                    if (activity.editingTiles()) return;   // reorder/dock edit owns OK: a shelf card must not open its app
                     launchApp(a);
                 });
                 card.setOnLongClickListener(v -> {
@@ -801,6 +805,7 @@ final class Shelves {
                         finishMove();
                         return;
                     }
+                    if (activity.editingTiles()) return;   // reorder/dock edit owns OK: a shelf card must not open its app
                     launchApp(a);
                 });
                 box.setOnLongClickListener(v -> {
