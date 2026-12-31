@@ -1,16 +1,23 @@
 package com.gathin.tvhome;
 
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.Comparator;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.function.Predicate;
+import java.util.function.ToLongFunction;
 
 /**
- * Where the "Turn VPN off" menu row goes. Android has no API with which one app can disconnect another app's
- * VpnService, so the launcher opens the VPN app itself (the configured {@code vpn_app} first, then any
- * installed launchable VPN app it finds): that screen carries the disconnect switch. Only when no VPN app can
- * be opened does the row fall back to the system VPN settings, then the settings fallback the rest of the
- * launcher uses. Kept free of Android types so the JVM tests can prove the choice.
+ * Where the "Turn VPN off" menu goes. Android has no API with which one app can disconnect another app's
+ * VpnService, so the launcher opens the VPN app itself (the configured {@code vpn_app} first, then the VPN apps
+ * installed on the TV): that screen carries the disconnect switch. Android also does not tell a normal app which
+ * VPN app owns the active VPN network, so when several VPN apps are installed the menu lists them with the one
+ * opened most recently first. Only when no VPN app can be opened does it fall back to the system VPN settings,
+ * then the settings fallback the rest of the launcher uses. Kept free of Android types so the JVM tests can
+ * prove the choice.
  */
 final class VpnOff {
     private VpnOff() {
@@ -39,8 +46,38 @@ final class VpnOff {
     }
 
     /**
-     * Picks the VPN app to open among the launchable ones found on the device: a user-installed app beats a
-     * system stub, and ties keep the order they were found in.
+     * The VPN apps in the order the menu offers them: nulls and duplicates dropped, user-installed apps ahead of
+     * system stubs, and within each group the most recently opened app first. Ties keep the order they were found
+     * in, so an app never opened stays where discovery put it. {@code lastOpened} gives milliseconds since the
+     * epoch (0 when never), as LastOpened.get does.
+     */
+    static List<String> order(List<String> candidates, Predicate<String> isSystem,
+                              ToLongFunction<String> lastOpened) {
+        List<String> user = new ArrayList<>();
+        List<String> system = new ArrayList<>();
+        Set<String> seen = new HashSet<>();
+        if (candidates != null) {
+            for (String pkg : candidates) {
+                if (pkg == null || pkg.isEmpty() || !seen.add(pkg)) continue;
+                if (isSystem != null && isSystem.test(pkg)) system.add(pkg);
+                else user.add(pkg);
+            }
+        }
+        Comparator<String> recentFirst = (a, b) -> Long.compare(
+                lastOpened == null ? 0L : lastOpened.applyAsLong(b),
+                lastOpened == null ? 0L : lastOpened.applyAsLong(a));
+        // List.sort is stable: equal timestamps (including both 0) keep discovery order.
+        user.sort(recentFirst);
+        system.sort(recentFirst);
+        List<String> ordered = new ArrayList<>(user.size() + system.size());
+        ordered.addAll(user);
+        ordered.addAll(system);
+        return ordered;
+    }
+
+    /**
+     * Picks the one VPN app to open when the menu has a single row: a user-installed app beats a system stub,
+     * and ties keep the order they were found in.
      */
     static String choose(List<String> candidates, Predicate<String> isSystem) {
         if (candidates == null || candidates.isEmpty()) return null;

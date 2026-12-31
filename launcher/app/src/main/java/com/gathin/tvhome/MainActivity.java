@@ -3699,6 +3699,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
      */
     private void openNetworkPill() {
         Intent i = vpnPill ? null : vpnAppIntent();
+        if (i != null) LastOpened.record(this, vpnApp);
         open(i != null ? i : systemIntent(Settings.ACTION_WIFI_SETTINGS));
     }
 
@@ -3716,6 +3717,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
     private void openVpnPill() {
         Intent i = vpnAppIntent();
         if (i != null || !appLibraryEnabled) {
+            if (i != null) LastOpened.record(this, vpnApp);
             open(i != null ? i : systemIntent(Settings.ACTION_VPN_SETTINGS));
             return;
         }
@@ -3724,47 +3726,112 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
     }
 
     /**
-     * Hold OK on the Wi-Fi pill while it carries the VPN badge (or on the VPN pill): a one-row menu, "Turn VPN off".
-     * Android does not let one app disconnect another app's VpnService, so that row opens the VPN app itself
-     * (the configured vpn_app, else the installed VPN app it finds) where the switch is; the system VPN
-     * settings only when no VPN app can be opened.
+     * Hold OK on the Wi-Fi pill while it carries the VPN badge (or on the VPN pill): "Turn VPN off". Android does
+     * not let one app disconnect another app's VpnService, so the menu opens the VPN app itself, where the
+     * switch is. With one VPN app installed the single "Turn VPN off" row opens it directly; with several, every
+     * installed launchable VPN app is listed with its real icon and label, the configured vpn_app or else the one
+     * opened most recently first, so the VPN that is up is the first press. Only when no VPN app can be opened
+     * does the row fall back to the system VPN settings.
      */
     private void showVpnMenu() {
         View anchor = vpnPill && btnVpn.getVisibility() == View.VISIBLE ? btnVpn : btnWifi;
         View panel = getLayoutInflater().inflate(R.layout.popup_inputs, root, false);
         LinearLayout rows = panel.findViewById(R.id.rows);
         PopupWindow popup = glassPopup(panel, (int) (150 * density));
-        addSettingsMenuRow(rows, popup, R.string.vpn_turn_off, this::openVpnOff);
+        List<String> apps = vpnOffPackages();
+        // A configured vpn_app leads the list even when its VpnService is not one of the apps discovered below.
+        if (vpnAppIntent() != null) {
+            apps.remove(vpnApp);
+            apps.add(0, vpnApp);
+        }
+        if (apps.size() < 2) {
+            addSettingsMenuRow(rows, popup, R.string.vpn_turn_off, this::openVpnOff);
+        } else {
+            for (String pkg : apps) addVpnAppRow(rows, popup, pkg);
+        }
         panel.measure(View.MeasureSpec.UNSPECIFIED, View.MeasureSpec.UNSPECIFIED);
-        popup.setWidth(Math.max((int) (150 * density), panel.getMeasuredWidth()));
+        popup.setWidth(Math.max((int) (150 * density), Math.min(panel.getMeasuredWidth(), (int) (300 * density))));
         dropIn(popup, panel, anchor, getResources().getBoolean(R.bool.rtl_menu_bar) ? Gravity.START : Gravity.END);
         rows.getChildAt(0).requestFocus();
     }
 
+    /** One row of the Turn VPN off list: the VPN app's real icon and label, opening that exact app. */
+    private void addVpnAppRow(LinearLayout rows, PopupWindow popup, String pkg) {
+        View row = getLayoutInflater().inflate(R.layout.item_input, rows, false);
+        ImageView icon = row.findViewById(R.id.icon);
+        PackageManager pm = getPackageManager();
+        CharSequence label = pkg;
+        try {
+            ApplicationInfo ai = pm.getApplicationInfo(pkg, 0);
+            label = ai.loadLabel(pm);
+            Drawable drawable = ai.loadIcon(pm);
+            if (drawable != null) {
+                // The app's own icon, not the menu's tinted glyph: drop the tint item_input.xml carries.
+                icon.setImageTintList(null);
+                int size = (int) (18 * density);
+                ViewGroup.LayoutParams lp = icon.getLayoutParams();
+                if (lp != null) {
+                    lp.width = size;
+                    lp.height = size;
+                    icon.setLayoutParams(lp);
+                }
+                icon.setImageDrawable(drawable);
+            } else {
+                icon.setVisibility(View.GONE);
+            }
+        } catch (Exception ignored) {
+            icon.setVisibility(View.GONE);
+        }
+        row.findViewById(R.id.dot).setVisibility(View.GONE);
+        row.findViewById(R.id.status).setVisibility(View.GONE);
+        ((TextView) row.findViewById(R.id.title)).setText(label);
+        bindMenuRow(row, popup, () -> openVpnPackage(pkg));
+        rows.addView(row);
+    }
+
+    /** Opens a VPN app picked from the Turn VPN off menu and notes the time, so it heads the list next time. */
+    private void openVpnPackage(String pkg) {
+        Intent i = launchIntentFor(getPackageManager(), pkg);
+        if (i == null) return;
+        LastOpened.record(this, pkg);
+        open(i);
+    }
+
     /** Opens where the VPN is switched off: the VPN app itself first, else Android's VPN settings, else the fallback. */
     private void openVpnOff() {
-        Intent app = vpnOffAppIntent();
+        String pkg = vpnOffPackage();
         Intent settings = new Intent(Settings.ACTION_VPN_SETTINGS);
         ResolveInfo resolved = getPackageManager().resolveActivity(settings, PackageManager.MATCH_DEFAULT_ONLY);
         // Fire OS answers standard actions with a compliance stub that opens nothing (see SystemSettings).
         boolean handled = resolved != null && resolved.activityInfo != null
                 && !resolved.activityInfo.name.contains("CTSDummy");
-        switch (VpnOff.target(handled, app != null)) {
-            case VpnOff.APP: open(app); break;
+        switch (VpnOff.target(handled, pkg != null)) {
+            case VpnOff.APP: openVpnPackage(pkg); break;
             case VpnOff.SETTINGS: open(settings); break;
             default: open(systemIntent(Settings.ACTION_VPN_SETTINGS)); break;
         }
     }
 
     /**
-     * The VPN app to open for "Turn VPN off": the configured vpn_app when it is installed, else any installed
-     * launchable VPN app found on the device. Android's VpnService query finds such apps by what they are
-     * (services declaring android.net.VpnService), forks and unknown package names included; the well-known
-     * VPN packages are checked as well. Null when no VPN app can be opened (only then the settings screen is used).
+     * The VPN app to open for the single "Turn VPN off" row: the configured vpn_app when it is installed, else
+     * the most recently opened installed launchable VPN app. Null when no VPN app can be opened (only then the
+     * settings screen is used).
      */
-    private Intent vpnOffAppIntent() {
-        Intent configured = vpnAppIntent();
-        if (configured != null) return configured;
+    private String vpnOffPackage() {
+        if (vpnAppIntent() != null) return vpnApp;
+        List<String> apps = vpnOffPackages();
+        return apps.isEmpty() ? null : apps.get(0);
+    }
+
+    /**
+     * Every installed launchable VPN app found on the device, in menu order: user-installed apps ahead of system
+     * stubs, and the most recently opened app first (also one Android reports as the active VPN's owner, where a
+     * build leaves that field in). Android's VpnService query finds such apps by what they are (services declaring
+     * android.net.VpnService), forks and unknown package names included; the well-known VPN packages are checked
+     * as well. Android does not tell a normal app which VPN app holds the active VPN network, so this order is the
+     * closest a launcher can get to the app that is running.
+     */
+    private List<String> vpnOffPackages() {
         PackageManager pm = getPackageManager();
         List<String> found = new ArrayList<>();
         Set<String> seen = new HashSet<>();
@@ -3781,15 +3848,36 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         for (String pkg : VpnOff.knownVpnPackages()) {
             if (seen.add(pkg) && launchIntentFor(pm, pkg) != null) found.add(pkg);
         }
-        String pick = VpnOff.choose(found, pkg -> {
+        String running = activeVpnOwner();
+        return VpnOff.order(found, pkg -> {
             try {
                 ApplicationInfo ai = pm.getApplicationInfo(pkg, 0);
                 return (ai.flags & ApplicationInfo.FLAG_SYSTEM) != 0;
             } catch (Exception e) {
                 return true;
             }
-        });
-        return pick == null ? null : launchIntentFor(pm, pick);
+        }, pkg -> pkg.equals(running) ? Long.MAX_VALUE : LastOpened.get(this, pkg));
+    }
+
+    /**
+     * Best effort at the package of the VPN that is up now. Android clears a network's owner UID for every app
+     * but the owner itself, so this is normally null; a build that leaves it in lets the running VPN app lead the
+     * list. Null whenever it cannot be read.
+     */
+    private String activeVpnOwner() {
+        if (Build.VERSION.SDK_INT < 30) return null;
+        try {
+            ConnectivityManager cm = (ConnectivityManager) getSystemService(CONNECTIVITY_SERVICE);
+            Network active = cm == null ? null : cm.getActiveNetwork();
+            NetworkCapabilities caps = active == null ? null : cm.getNetworkCapabilities(active);
+            if (caps == null || !caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) return null;
+            int uid = caps.getOwnerUid();
+            if (uid < 0) return null;
+            String[] pkgs = getPackageManager().getPackagesForUid(uid);
+            return pkgs == null || pkgs.length == 0 ? null : pkgs[0];
+        } catch (Exception ignored) {
+            return null;
+        }
     }
 
     /** The leanback launch intent of pkg, else its plain launch intent, else null when it cannot be launched. */
@@ -4557,11 +4645,16 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         row.findViewById(R.id.dot).setVisibility(View.GONE);
         row.findViewById(R.id.status).setVisibility(View.GONE);
         ((TextView) row.findViewById(R.id.title)).setText(title);
+        bindMenuRow(row, popup, action);
+        rows.addView(row);
+    }
+
+    /** A menu row runs its action on click or OK-up; the OK-up after opening the menu must not activate it. */
+    private static void bindMenuRow(View row, PopupWindow popup, Runnable action) {
         row.setOnClickListener(v -> {
             popup.dismiss();
             action.run();
         });
-        // The OK-up after opening the menu must not activate its first row.
         final boolean[] pressed = {false};
         row.setOnKeyListener((v, code, event) -> {
             if (code != KeyEvent.KEYCODE_DPAD_CENTER && code != KeyEvent.KEYCODE_ENTER) return false;
@@ -4577,7 +4670,6 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
             }
             return true;
         });
-        rows.addView(row);
     }
 
     /**

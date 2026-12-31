@@ -8,9 +8,14 @@ import org.junit.Test;
 
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
-/** The "Turn VPN off" row opens the VPN app itself first, and only falls back to the system VPN settings. */
+/**
+ * The "Turn VPN off" menu opens the VPN app itself first (the one opened most recently when several are
+ * installed), and only falls back to the system VPN settings when no VPN app can be opened.
+ */
 public class VpnOffTest {
 
     @Test
@@ -48,5 +53,42 @@ public class VpnOffTest {
                 "org.outline.android.client", "ch.protonvpn.android"}) {
             assertTrue(pkg, known.contains(pkg));
         }
+    }
+
+    @Test
+    public void theMostRecentlyOpenedVpnAppComesFirst() {
+        List<String> found = Arrays.asList("com.a.vpn", "com.b.vpn", "com.c.vpn");
+        Map<String, Long> opened = new HashMap<>();
+        opened.put("com.a.vpn", 100L);
+        opened.put("com.b.vpn", 300L);
+        opened.put("com.c.vpn", 200L);
+        assertEquals(Arrays.asList("com.b.vpn", "com.c.vpn", "com.a.vpn"),
+                VpnOff.order(found, pkg -> false, pkg -> opened.getOrDefault(pkg, 0L)));
+    }
+
+    @Test
+    public void duplicatesAndBlanksAreDropped() {
+        List<String> found = Arrays.asList("com.a.vpn", null, "", "com.a.vpn", "com.b.vpn", "com.b.vpn");
+        assertEquals(Arrays.asList("com.a.vpn", "com.b.vpn"),
+                VpnOff.order(found, pkg -> false, pkg -> 0L));
+    }
+
+    @Test
+    public void userInstalledAppsStayAheadOfASystemStubEvenWhenTheStubIsNewer() {
+        List<String> found = Arrays.asList("com.vendor.vpn.stub", "com.a.vpn", "com.b.vpn");
+        Map<String, Long> opened = new HashMap<>();
+        opened.put("com.vendor.vpn.stub", 900L);
+        opened.put("com.a.vpn", 100L);
+        opened.put("com.b.vpn", 200L);
+        assertEquals(Arrays.asList("com.b.vpn", "com.a.vpn", "com.vendor.vpn.stub"),
+                VpnOff.order(found, pkg -> pkg.startsWith("com.vendor"), pkg -> opened.getOrDefault(pkg, 0L)));
+    }
+
+    @Test
+    public void tiesKeepDiscoveryOrderAndMissingInputsAreEmpty() {
+        assertEquals(Arrays.asList("com.a.vpn", "com.b.vpn"),
+                VpnOff.order(Arrays.asList("com.a.vpn", "com.b.vpn"), pkg -> false, null));
+        assertTrue(VpnOff.order(null, pkg -> false, pkg -> 0L).isEmpty());
+        assertTrue(VpnOff.order(Collections.emptyList(), pkg -> false, pkg -> 0L).isEmpty());
     }
 }
